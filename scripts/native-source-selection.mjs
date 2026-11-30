@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   digestPattern, externalDirectory, fileRecord, ordinaryDirectory, repositories, sourceDigest, target, verifyInventory,
@@ -13,6 +13,8 @@ for (const key of Object.keys(gitEnv)) {
 }
 const git = (repo, args) => execFileSync('git', ['--no-optional-locks', '-C', repo, ...args],
   { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: gitEnv }).trimEnd()
+const contractsName = repositories.contracts
+const commitPattern = /^[a-f0-9]{40}$/
 
 function validateOutput(path) {
   const directory = externalDirectory(dirname(path), Object.values(roots))
@@ -27,14 +29,25 @@ function validateOutput(path) {
 function sourceFiles(repo) {
   const tracked = git(repo, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']).split('\0')
   const deleted = new Set(git(repo, ['ls-files', '--deleted', '-z']).split('\0'))
+  return fileRecords(repo, [...new Set(tracked)].filter(path => path && !deleted.has(path)))
+}
+
+function sourcePaths(paths) {
   const seen = new Set()
-  return [...new Set(tracked)].filter(path => path && !deleted.has(path)).sort().map(path => {
+  return paths.sort().map(path => {
     const parts = path.split('/')
     if (parts.some(part => !part || /^[.]{1,2}$/.test(part) || part.toLowerCase() === '.git' ||
         /[\\:<>|"?*\x00-\x1f]/.test(part) || /[. ]$/.test(part)) || seen.has(path.toLowerCase())) {
       throw new Error(`Unsafe or duplicate source path: ${path}`)
     }
     seen.add(path.toLowerCase())
+    return path
+  })
+}
+
+function fileRecords(repo, paths) {
+  return sourcePaths(paths).map(path => {
+    const parts = path.split('/')
     for (let index = 1; index < parts.length; index++) {
       if (!lstatSync(join(repo, ...parts.slice(0, index))).isDirectory()) {
         throw new Error(`Source path traverses a non-directory: ${path}`)
@@ -44,11 +57,46 @@ function sourceFiles(repo) {
   })
 }
 
-function collectSelection() {
+function withContractsTree(selectionFile, revision, useSource) {
+  if (revision === undefined) return useSource()
+  if (!commitPattern.test(revision)) throw new Error('Select a full Contracts commit SHA')
+  const repo = roots[contractsName]
+  if (git(repo, ['rev-parse', '--verify', revision + '^{commit}']) !== revision) {
+    throw new Error('Selected Contracts revision must identify a local commit')
+  }
+  const entries = git(repo, ['ls-tree', '-rz', revision]).split('\0').filter(Boolean)
+  const paths = sourcePaths(entries.map(entry => {
+    const match = /^(?:100644|100755) blob [a-f0-9]{40}\t(.+)$/s.exec(entry)
+    if (!match) throw new Error('Selected Contracts tree must contain ordinary files only')
+    return match[1]
+  }))
+  const parent = ordinaryDirectory(dirname(selectionFile))
+  validateOutput(selectionFile)
+  const scratch = mkdtempSync(join(parent, 'contracts-tree-'))
+  try {
+    const root = join(scratch, 'source')
+    mkdirSync(root)
+    const archive = join(scratch, 'source.tar')
+    git(repo, ['archive', '--format=tar', '--output=' + archive, revision])
+    const tar = join(process.env.SystemRoot, 'System32', 'tar.exe')
+    execFileSync(tar, ['-xf', archive, '-C', root], { windowsHide: true })
+    return useSource({ revision, root, files: fileRecords(root, paths) })
+  } finally {
+    if (dirname(ordinaryDirectory(scratch)) !== parent) throw new Error('Contracts staging directory escaped its owner')
+    rmSync(scratch, { recursive: true })
+  }
+}
+
+function collectSelection(contractsTree) {
   return {
     schemaVersion: 1,
     target,
+    ...(contractsTree && { contractsRevision: contractsTree.revision }),
     repositories: Object.fromEntries(Object.entries(roots).map(([name, repo]) => {
+      if (name === contractsName && contractsTree) {
+        const { revision, files } = contractsTree
+        return [name, { baseRevision: revision, dirty: false, sourceSha256: sourceDigest(files), files }]
+      }
       const files = sourceFiles(repo)
       return [name, {
         baseRevision: git(repo, ['rev-parse', 'HEAD']),
@@ -60,7 +108,7 @@ function collectSelection() {
   }
 }
 
-function checkedSelection(selectionFile) {
+function checkedSelection(selectionFile, useSource = current => current) {
   if (!isAbsolute(selectionFile)) throw new Error('Select an absolute source selection path')
   fileRecord(selectionFile, '')
   const selection = JSON.parse(readFileSync(selectionFile, 'utf8'))
@@ -68,39 +116,41 @@ function checkedSelection(selectionFile) {
       Object.keys(selection.repositories ?? {}).length !== Object.keys(roots).length) {
     throw new Error('Invalid candidate source selection')
   }
-  const current = collectSelection()
-  for (const [name, expected] of Object.entries(current.repositories)) {
-    const locked = selection.repositories[name]
-    if (!digestPattern.test(locked?.sourceSha256 ?? '') || !Array.isArray(locked.files) ||
-        locked.sourceSha256 !== sourceDigest(locked.files) || locked.sourceSha256 !== expected.sourceSha256) {
-      throw new Error(`Selected source differs: ${name}`)
+  return withContractsTree(selectionFile, selection.contractsRevision, contractsTree => {
+    const current = collectSelection(contractsTree)
+    for (const [name, expected] of Object.entries(current.repositories)) {
+      const locked = selection.repositories[name]
+      if (!digestPattern.test(locked?.sourceSha256 ?? '') || !Array.isArray(locked.files) ||
+          locked.sourceSha256 !== sourceDigest(locked.files) || locked.sourceSha256 !== expected.sourceSha256) {
+        throw new Error(`Selected source differs: ${name}`)
+      }
+      if (locked.baseRevision !== expected.baseRevision || locked.dirty !== expected.dirty) {
+        throw new Error(`Selected Git provenance differs: ${name}`)
+      }
     }
-    if (locked.baseRevision !== expected.baseRevision || locked.dirty !== expected.dirty) {
-      throw new Error(`Selected Git provenance differs: ${name}`)
-    }
-  }
-
-  return current
+    return useSource(current, contractsTree)
+  })
 }
 
 function stage(selectionFile, destination) {
   if (!isAbsolute(destination)) throw new Error('Select an absolute output path')
   validateOutput(destination)
   if (existsSync(destination)) throw new Error('Stage already exists')
-  const current = checkedSelection(selectionFile)
-  mkdirSync(destination)
-  for (const [name, { files }] of Object.entries(current.repositories)) {
-    const repo = roots[name]
-    for (const record of files) {
-      const path = join(destination, name, record.path)
-      mkdirSync(dirname(path), { recursive: true })
-      copyFileSync(join(repo, record.path), path, constants.COPYFILE_EXCL)
-      const copied = fileRecord(path, record.path)
-      if (copied.size !== record.size || copied.sha256 !== record.sha256) {
-        throw new Error(`Source changed while staging: ${name}/${record.path}`)
+  checkedSelection(selectionFile, (current, contractsTree) => {
+    mkdirSync(destination)
+    for (const [name, { files }] of Object.entries(current.repositories)) {
+      const repo = name === contractsName && contractsTree ? contractsTree.root : roots[name]
+      for (const record of files) {
+        const path = join(destination, name, record.path)
+        mkdirSync(dirname(path), { recursive: true })
+        copyFileSync(join(repo, record.path), path, constants.COPYFILE_EXCL)
+        const copied = fileRecord(path, record.path)
+        if (copied.size !== record.size || copied.sha256 !== record.sha256) {
+          throw new Error(`Source changed while staging: ${name}/${record.path}`)
+        }
       }
     }
-  }
+  })
 }
 
 function checkReuse(receiptPath, evidencePath, evidenceSha256, expectedManifestSha256) {
@@ -151,7 +201,7 @@ function checkReuse(receiptPath, evidencePath, evidenceSha256, expectedManifestS
     throw new Error('Select the x64 MSVC developer PowerShell and the default pinned protoc for candidate reuse')
   }
   const read = (program, args) => execFileSync(program, args, {
-    cwd: roots.contracts, encoding: 'utf8', windowsHide: true,
+    cwd: roots[contractsName], encoding: 'utf8', windowsHide: true,
   }).trim()
   const current = {
     // The Contracts assembly receipt records rustc -vV, including its host and commit.
@@ -173,16 +223,19 @@ function checkReuse(receiptPath, evidencePath, evidenceSha256, expectedManifestS
 }
 
 const [action, selection, output, evidenceSha256, manifestSha256, ...extra] = process.argv.slice(2)
-if (extra.length || (action !== 'reuse-check' && evidenceSha256 !== undefined)) throw new Error('Unexpected argument')
-if (action === 'lock' && selection && isAbsolute(selection) && !output) {
+if (extra.length || (action !== 'reuse-check' && manifestSha256 !== undefined)) throw new Error('Unexpected argument')
+if (action === 'lock' && selection && isAbsolute(selection) &&
+    (output === undefined || (output === '--contracts-revision' && evidenceSha256 !== undefined))) {
   validateOutput(selection)
-  writeFileSync(selection, JSON.stringify(collectSelection(), null, 2) + '\n', { flag: 'wx' })
-} else if (action === 'stage' && selection && output) {
+  withContractsTree(selection, evidenceSha256, contractsTree => {
+    writeFileSync(selection, JSON.stringify(collectSelection(contractsTree), null, 2) + '\n', { flag: 'wx' })
+  })
+} else if (action === 'stage' && selection && output && evidenceSha256 === undefined) {
   stage(selection, output)
-} else if (action === 'check' && selection && !output) {
+} else if (action === 'check' && selection && output === undefined) {
   checkedSelection(selection)
 } else if (action === 'reuse-check' && selection && output) {
   checkReuse(selection, output, evidenceSha256, manifestSha256)
 } else {
-  throw new Error('Usage: native-source-selection.mjs lock SELECTION | check SELECTION | stage SELECTION DESTINATION | reuse-check RECEIPT EVIDENCE EVIDENCE_SHA256 MANIFEST_SHA256')
+  throw new Error('Usage: native-source-selection.mjs lock SELECTION [--contracts-revision SHA] | check SELECTION | stage SELECTION DESTINATION | reuse-check RECEIPT EVIDENCE EVIDENCE_SHA256 MANIFEST_SHA256')
 }

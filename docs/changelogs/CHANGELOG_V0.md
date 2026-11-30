@@ -6,6 +6,7 @@
 
 ### Changed
 
+- Let Windows candidate source selection stage an exact local Contracts production commit while the checkout stays on the Foundation activation commit.
 - Use the frozen Foundation Contracts revision in component CI and package its relocated artifact allocator in native candidates.
 - Standardize English major-version changelog navigation. Route system architecture references to CIRNET Rules.
 

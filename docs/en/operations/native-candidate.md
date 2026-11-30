@@ -28,6 +28,12 @@ The selection records the relative paths, sizes and SHA-256 digests of tracked
 and non-ignored source files. Git revisions record the source context. Content
 digests pin the exact bytes, including pending changes. Staging rejects changes
 to the selection and copies only the selected sources into an owned session.
+When the local Contracts checkout is on the Foundation activation commit,
+append `--contracts-revision SHA` to the `lock` command and use the full
+production revision recorded in the qualified Foundation selection. The local
+commit must already exist. The tool inventories and stages that commit's tree
+without moving the active checkout. Use clean, selected downstream checkouts
+for qualification.
 Hardware and Remote compile against the staged Contracts checkout. The
 Interface SDK is generated against the newly built Remote's OpenAPI export.
 The Embedded Hardware source archive records the selected Contracts FPGA schema.

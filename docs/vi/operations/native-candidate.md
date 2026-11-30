@@ -27,6 +27,11 @@ Tệp lựa chọn ghi đường dẫn tương đối, kích thước và SHA-25
 theo dõi hoặc không bị Git bỏ qua. Revision Git ghi ngữ cảnh nguồn. Các digest
 chốt chính xác nội dung, gồm cả thay đổi đang chờ commit. Bước chuẩn bị từ chối
 nguồn lệch với lựa chọn và chỉ sao chép nguồn đã chọn vào phiên build riêng.
+Khi checkout Contracts cục bộ đang ở commit kích hoạt Foundation, thêm
+`--contracts-revision SHA` vào lệnh `lock` và dùng revision mã nguồn sản phẩm
+đầy đủ trong bản chọn Foundation đã kiểm chứng. Commit phải có sẵn cục bộ.
+Công cụ lập danh mục và chuẩn bị cây nguồn của commit đó mà không chuyển
+checkout hiện tại. Dùng checkout downstream sạch đã chọn để kiểm chứng.
 Hardware và Remote biên dịch với Contracts trong phiên đó. SDK của Interface
 được sinh với OpenAPI xuất từ Remote vừa build. Gói nguồn Embedded Hardware
 ghi schema giao thức FPGA đã chọn của Contracts. Dùng `-Offline` khi cache đã
