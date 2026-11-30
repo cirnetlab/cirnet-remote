@@ -29,6 +29,11 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const manifestBytes = readFileSync(manifestPath)
 assert.equal(digest(manifestBytes), hash, 'Reviewed manifest digest differs')
 const manifest = JSON.parse(manifestBytes)
+const nativeProfile = manifest.files.some(file => file.path === 'resources/contracts/api/virtual-digital.openapi.json')
+const nativeFixtures = browserRoot && nativeProfile
+  ? join(build, 'src', repositories.hardware, 'tests', 'rpc', 'fixtures')
+  : null
+const nativeBindings = nativeFixtures ? join(nativeFixtures, 'native-model-bindings.json') : null
 const launcherRecords = manifest.files.filter(file => file.path === 'cirnet-native.ps1')
 assert.equal(launcherRecords.length, 1, 'Manifest must identify one launcher')
 const launcherBytes = readFileSync(launcherPath)
@@ -60,6 +65,10 @@ const childEnv = {
     .filter(([name]) => !['path', 'psmodulepath'].includes(name.toLowerCase()))),
   Path: join(process.env.SystemRoot, 'System32'),
   PSModulePath: join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules'),
+  ...(nativeBindings ? {
+    CIRNET_SIM_NATIVE_BINDINGS: nativeBindings,
+    CIRNET_SIM_NATIVE_BINDINGS_SHA256: sha256(nativeBindings),
+  } : {}),
 }
 
 function browserVirtualRun() {
@@ -77,12 +86,17 @@ function browserVirtualRun() {
     assert.equal(selection[role].sha256, expected)
     assert.equal(sha256(selection[role].path), expected)
   }
+  const browserTests = [
+    'real virtual AND circuit', 'Stop during a real committed Create',
+    'hard reload after a committed Create', 'Component groups, search, real drag placement',
+    ...(nativeFixtures ? ['runs a native AND projection'] : []),
+  ]
   const result = spawnSync(process.execPath, [join(browserRoot, 'scripts/e2e.mjs'),
-    'test-packaged', '--forbid-only', '--grep',
-    'real virtual AND circuit|Stop during a real committed Create|hard reload after a committed Create|Component groups, search, real drag placement'], {
+    'test-packaged', '--forbid-only', '--grep', browserTests.join('|')], {
     cwd: browserRoot, encoding: 'utf8', windowsHide: true, timeout: 360000,
     env: { ...process.env, CIRNET_E2E_API_TARGET: origin, CIRNET_E2E_ADMIN_PASSWORD: password,
-      CIRNET_E2E_STATIC_FINGERPRINT: web.sourceFingerprint, CIRNET_E2E_BROWSER_CACHE: browserCache },
+      CIRNET_E2E_STATIC_FINGERPRINT: web.sourceFingerprint, CIRNET_E2E_BROWSER_CACHE: browserCache,
+      CIRNET_E2E_NATIVE_PROJECTION_FILE: nativeFixtures ? join(nativeFixtures, 'native-and-v1.3.json') : '' },
   })
   assert.ifError(result.error)
   const output = (result.stdout + result.stderr).replaceAll(password, '[test credential]')
@@ -91,7 +105,7 @@ function browserVirtualRun() {
   results.push({ action: 'BrowserVirtualRun', exit: result.status })
   const records = output.split(/\r?\n/).filter(line => line.startsWith('{"experimentId":'))
   assert.equal(records.length, 1, 'Expected one browser virtual-capture receipt')
-  assert.match(output, /^\s*4 passed\b/m, 'Expected all four installed browser cases to execute')
+  assert.match(output, new RegExp(`^\\s*${browserTests.length} passed\\b`, 'm'), 'Expected all installed browser cases to execute')
   const { experimentId, captureId, captureSha256, sampleCount, samples, reconnected, replayedCreate, replayedRun } = JSON.parse(records[0])
   assert.match(experimentId, /^[0-9a-f]{32}$/)
   assert.match(captureId, /^[0-9a-f]{32}$/)
@@ -100,7 +114,17 @@ function browserVirtualRun() {
   assert.equal(reconnected, true)
   assert.equal(replayedCreate, 0)
   assert.equal(replayedRun, 0)
-  return { experimentId, captureId, captureSha256, sampleCount, samples, reconnected, replayedCreate, replayedRun }
+  const nativeRecords = output.split(/\r?\n/).filter(line => line.startsWith('{"nativeExperimentId":'))
+  assert.equal(nativeRecords.length, nativeFixtures ? 1 : 0, 'Unexpected native virtual-capture receipt count')
+  const native = nativeFixtures ? JSON.parse(nativeRecords[0]) : null
+  if (native) {
+    assert.match(native.nativeExperimentId, /^[0-9a-f]{32}$/)
+    assert.match(native.captureId, /^[0-9a-f]{32}$/)
+    assert.match(native.captureSha256, /^[0-9a-f]{64}$/)
+    assert.equal(native.circuitRevision, 1)
+    assert.equal(native.replayedWrites, 0)
+  }
+  return { experimentId, captureId, captureSha256, sampleCount, samples, reconnected, replayedCreate, replayedRun, native }
 }
 
 function observeProcesses(supervisor, requireWorker) {
@@ -331,13 +355,13 @@ assert.match(run(install, 'Maintenance', data, ['-DryRun']), /"dry_run":true/)
 run(install, 'Maintenance', data)
 run(install, 'Backup', data, ['-Snapshot', backup])
 run(install, 'Restore', restored, ['-Snapshot', backup])
-if (capture) {
-  const name = `${capture.captureId}.ncap`
+for (const observed of [capture, capture?.native].filter(Boolean)) {
+  const name = `${observed.captureId}.ncap`
   const bytes = readFileSync(join(data, 'captures', name))
   assert(bytes.length > 0)
-  assert.equal(digest(bytes), capture.captureSha256, 'Stored NCAP differs from the browser payload')
+  assert.equal(digest(bytes), observed.captureSha256, 'Stored NCAP differs from the browser payload')
   for (const root of [backup, restored]) assert.deepEqual(readFileSync(join(root, 'captures', name)), bytes)
-  Object.assign(capture, { size: bytes.length, sha256: digest(bytes), backupAndRestoreMatch: true })
+  Object.assign(observed, { size: bytes.length, sha256: digest(bytes), backupAndRestoreMatch: true })
 }
 await withInstance(restored, async supervisor => {
   const headers = await login()
