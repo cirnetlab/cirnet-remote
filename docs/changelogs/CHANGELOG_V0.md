@@ -6,6 +6,7 @@
 
 ### Changed
 
+- Use the frozen Foundation Contracts revision in component CI and package its relocated artifact allocator in native candidates.
 - Standardize English major-version changelog navigation. Route system architecture references to CIRNET Rules.
 
 ## v0.3.0-dev.1 — Development

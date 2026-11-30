@@ -119,7 +119,11 @@ In-Directory $contracts {
 }
 $sdkArchive = Join-Path $sdk "cirnet-contracts-$version.tgz"
 $devArchive = Join-Path $sdk "cirnet-artifact-paths-$version.tgz"
-In-Directory (Join-Path $contracts 'tools/artifact-paths') { npm.cmd pack --ignore-scripts --pack-destination $sdk }
+$allocatorPackage = Join-Path $contracts 'packages/artifact-paths'
+if (!(Test-Path -LiteralPath (Join-Path $allocatorPackage 'package.json') -PathType Leaf)) {
+    $allocatorPackage = Join-Path $contracts 'tools/artifact-paths'
+}
+In-Directory $allocatorPackage { npm.cmd pack --ignore-scripts --pack-destination $sdk }
 
 $interfaceInput = Join-Path $session 'interface-input.json'
 Write-Json $interfaceInput @{
