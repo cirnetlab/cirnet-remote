@@ -14,6 +14,10 @@
 - Use the frozen Foundation Contracts revision in component CI and package its relocated artifact allocator in native candidates.
 - Standardize English major-version changelog navigation. Route system architecture references to CIRNET Rules.
 
+### Fixed
+
+- Pass an explicitly selected, digest-checked native model binding to the isolated Windows supervisor environment.
+
 ## v0.3.0-dev.1 — Development
 
 This is the Windows x64 Native Candidate development line. The available Git tags and GitHub Releases provide no publication date for this version.

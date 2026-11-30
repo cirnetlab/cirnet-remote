@@ -11,6 +11,8 @@ param(
     [ValidateRange(1024,65535)][int] $Port = 8000,
     [ValidateRange(1024,65535)][int] $HardwarePort = 50051,
     [ValidateRange(1024,65535)][uint16] $DevPort,
+    [string] $NativeBindings,
+    [string] $NativeBindingsSha256,
     [string] $Username,
     [ValidateRange(1,1000)][int] $Limit = 100,
     [switch] $DryRun,
@@ -172,6 +174,18 @@ $settings = @{
     CIRNET_SIMULATION_BACKEND = 'cpp'
     CIRNET_SIM_CPP_WORKER = $worker
     CIRNET_SIM_CPP_WORKER_SHA256 = $workerRecord[0].sha256
+}
+if ($NativeBindings -or $NativeBindingsSha256) {
+    if ($NativeBindings -notmatch '^[A-Za-z]:[\\/]' -or $NativeBindingsSha256 -cnotmatch '^[a-f0-9]{64}$') {
+        throw 'Supply an absolute local native binding path and its lowercase SHA-256.'
+    }
+    $binding = Get-Item -LiteralPath $NativeBindings -Force
+    if ($binding -isnot [IO.FileInfo] -or ($binding.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        (Get-Sha $binding.FullName) -cne $NativeBindingsSha256) {
+        throw 'Native model binding digest or file identity did not match.'
+    }
+    $settings.CIRNET_SIM_NATIVE_BINDINGS = $binding.FullName
+    $settings.CIRNET_SIM_NATIVE_BINDINGS_SHA256 = $NativeBindingsSha256
 }
 
 function Start-NativeProcess([string] $Executable, [string[]] $Arguments, [bool] $Supervised, [string] $Password = '') {

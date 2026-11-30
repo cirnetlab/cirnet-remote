@@ -34,6 +34,9 @@ const nativeFixtures = browserRoot && nativeProfile
   ? join(build, 'src', repositories.hardware, 'tests', 'rpc', 'fixtures')
   : null
 const nativeBindings = nativeFixtures ? join(nativeFixtures, 'native-model-bindings.json') : null
+const nativeBindingArguments = nativeBindings ? [
+  '-NativeBindings', nativeBindings, '-NativeBindingsSha256', sha256(nativeBindings),
+] : []
 const hasAuthoring = manifest.files.some(file => file.path === 'bin/cirnet-native-project.exe')
 const launcherRecords = manifest.files.filter(file => file.path === 'cirnet-native.ps1')
 assert.equal(launcherRecords.length, 1, 'Manifest must identify one launcher')
@@ -66,10 +69,6 @@ const childEnv = {
     .filter(([name]) => !['path', 'psmodulepath'].includes(name.toLowerCase()))),
   Path: join(process.env.SystemRoot, 'System32'),
   PSModulePath: join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules'),
-  ...(nativeBindings ? {
-    CIRNET_SIM_NATIVE_BINDINGS: nativeBindings,
-    CIRNET_SIM_NATIVE_BINDINGS_SHA256: sha256(nativeBindings),
-  } : {}),
 }
 
 async function withNativeProject(callback) {
@@ -255,7 +254,7 @@ async function ready(process, isReady) {
 
 async function withInstance(state, callback, extra = []) {
   const log = createWriteStream(join(session, `supervisor-${results.length}.log`))
-  const child = spawn(shell, command(install, 'Start', state, extra), {
+  const child = spawn(shell, command(install, 'Start', state, [...extra, ...nativeBindingArguments]), {
     env: childEnv, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   })
   const ended = new Promise((resolve, reject) => {
@@ -334,6 +333,12 @@ try {
   writeFileSync(schemaPath, schemaBytes)
 }
 run(install, 'Doctor', data)
+if (nativeBindings) {
+  run(install, 'Doctor', data, ['-NativeBindings', nativeBindings], {}, /native binding path and its lowercase SHA-256/)
+  run(install, 'Doctor', data, ['-NativeBindings', nativeBindings, '-NativeBindingsSha256', '0'.repeat(64)],
+    {}, /Native model binding digest or file identity did not match/)
+  run(install, 'Doctor', data, nativeBindingArguments)
+}
 run(install, 'Migrate', data)
 assert.match(run(install, 'Migrate', data), /"applied":0/)
 run(install, 'BootstrapAdmin', data, ['-Username', 'e2e_admin'], { CIRNET_BOOTSTRAP_PASSWORD: password })

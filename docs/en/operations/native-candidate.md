@@ -61,6 +61,8 @@ For a read-only RPC readiness check, set `CIRNET_HARDWARE_GRPC_TARGET` to
 the selected loopback endpoint and invoke `cirnet-remote.exe --check-hardware`.
 It confirms an available virtual digital station without opening the database.
 
+For native CircuitGraph 1.3 experiments, pass `-NativeBindings` with the absolute path to the station's reviewed model binding file and `-NativeBindingsSha256` with its lowercase SHA-256. Use both arguments with `Start` or `Restart` and keep the reviewed binding file with the candidate. `Doctor` checks the selected file and digest.
+
 ## Verify the installed bundle
 
 On a Windows development host, read the reviewed assembly receipt:

@@ -60,6 +60,8 @@ kết nối WebSocket. Ba cổng phải khác nhau.
 endpoint loopback đã chọn rồi gọi `cirnet-remote.exe --check-hardware`.
 Lệnh kiểm tra trạm số ảo đang khả dụng mà không mở cơ sở dữ liệu.
 
+Với thí nghiệm CircuitGraph 1.3 native, truyền đường dẫn tuyệt đối của tệp ánh xạ model đã duyệt qua `-NativeBindings` và SHA-256 viết thường qua `-NativeBindingsSha256`. Dùng cả hai tham số với `Start` hoặc `Restart`. Giữ tệp đã duyệt cùng ứng viên. `Doctor` kiểm tra tệp và SHA-256 đã chọn.
+
 ## Kiểm tra bản đã cài đặt
 
 Trên máy Windows phát triển, đọc biên nhận build đã duyệt:
