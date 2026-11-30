@@ -109,15 +109,42 @@ function copyTree(source, prefix) {
     else copy(path, relative)
   }
 }
+const contractsLicensing = ['LICENSE', 'LICENSING.md', 'LICENSES/GPL-3.0.txt', 'LICENSES/Apache-2.0.txt']
+for (const path of contractsLicensing) {
+  if (contracts.files.filter(file => file.path === path).length !== 1) {
+    throw new Error('Contracts package lacks a unique licensing file: ' + path)
+  }
+}
 for (const file of contracts.files) {
   const source = join(contractRoot, ...windowsSegments(file.path))
   if (lstatSync(source).size !== file.size || sha256(source) !== file.sha256) {
     throw new Error(`Modified Contracts package file: ${file.path}`)
   }
-  copy(source, file.path === 'LICENSE' ? 'licenses/contracts.txt' : file.path)
+  const destination = file.path === 'LICENSE'
+    ? 'licenses/contracts.txt'
+    : contractsLicensing.includes(file.path) ? `licenses/contracts/${file.path}` : file.path
+  copy(source, destination)
 }
+function copySelectedLicense(role, relative, destination) {
+  const record = selection.repositories[repositories[role]]?.files?.find(file => file.path === relative)
+  const source = sourcePath(role, ...windowsSegments(relative))
+  if (!record || lstatSync(source).size !== record.size || sha256(source) !== record.sha256) {
+    throw new Error('Modified or unselected license file: ' + role + '/' + relative)
+  }
+  copy(source, destination)
+}
+copySelectedLicense('contracts', 'packages/public-sdk/LICENSE', 'licenses/contracts/public-sdk/LICENSE')
 for (const role of ['remote', 'hardware', 'simulator', 'interface', 'embedded']) {
-  copy(sourcePath(role, 'LICENSE'), `licenses/${role}.txt`)
+  copySelectedLicense(role, 'LICENSE', `licenses/${role}.txt`)
+  copySelectedLicense(role, 'LICENSING.md', `licenses/${role}/LICENSING.md`)
+  const required = role === 'embedded'
+    ? ['GPL-3.0.txt']
+    : role === 'remote'
+      ? ['GPL-3.0.txt', 'AGPL-3.0.txt', 'Apache-2.0.txt']
+      : ['GPL-3.0.txt', 'Apache-2.0.txt']
+  for (const name of required) {
+    copySelectedLicense(role, 'LICENSES/' + name, `licenses/${role}/LICENSES/${name}`)
+  }
 }
 for (const [name, exe] of Object.entries(executables)) {
   if (name !== 'cirnet-contracts') copy(exe, `bin/${name}.exe`)
