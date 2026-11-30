@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { constants, copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import {
   artifactInventory, ordinaryDirectory, repositories, sha256, target, verifyInventory, windowsSegments,
@@ -65,6 +65,8 @@ const executables = {
   'cirnet-hardware': cargoPath('cirnet-hardware'),
   'cirnet-remote': cargoPath('cirnet-remote'),
   'cirnet-simulator-worker': join(session, 'sim', 'bin', 'cirnet-simulator-worker.exe'),
+  ...(existsSync(sourcePath('interface', 'tools', 'native-project', 'Cargo.toml'))
+    ? { 'cirnet-native-project': cargoPath('cirnet-native-project') } : {}),
 }
 for (const [name, exe] of Object.entries(executables)) {
   if (name !== 'cirnet-contracts' && read(exe, ['--version']) !== `${name} ${version}`) {

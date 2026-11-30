@@ -39,6 +39,8 @@ Interface SDK is generated against the newly built Remote's OpenAPI export.
 The Embedded Hardware source archive records the selected Contracts FPGA schema.
 Use `-Offline` when the locked Rust and npm dependencies are cached.
 
+Select the approved Virtual Digital Contracts extension by its exact commit. The Interface native project helper uses the frozen Foundation production revision for projection. If the selected Interface includes the helper, the manifest pins its executable. Start it separately with an absolute project manifest path and the workbench origin.
+
 The session's `assembly-result.json` gives the bundle directory, archive
 and their digests. The manifest records each input tree, tool versions and the
 size and SHA-256 of every packaged file. Keep the selection and reviewed

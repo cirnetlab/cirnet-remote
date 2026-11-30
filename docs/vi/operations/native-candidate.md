@@ -37,6 +37,8 @@ Hardware và Remote biên dịch với Contracts trong phiên đó. SDK của In
 ghi schema giao thức FPGA đã chọn của Contracts. Dùng `-Offline` khi cache đã
 có các phụ thuộc Rust và npm theo lockfile.
 
+Chọn đúng commit của phần mở rộng Virtual Digital đã phê duyệt. Tiến trình hỗ trợ dự án trong Interface dùng revision sản phẩm Foundation đã đóng băng để sinh bản chiếu. Nếu bản Interface đã chọn có tiến trình này, manifest ghi định danh tệp thực thi. Khởi chạy riêng với đường dẫn tuyệt đối tới manifest dự án và origin của workbench.
+
 `assembly-result.json` trong phiên build ghi thư mục ứng viên, tệp nén và các
 digest. Manifest ghi từng bộ nguồn, phiên bản công cụ và kích thước, SHA-256
 của từng tệp đóng gói. Lưu tệp lựa chọn và SHA-256 của manifest đã duyệt cùng

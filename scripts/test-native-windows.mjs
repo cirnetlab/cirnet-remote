@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { createWriteStream, lstatSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { createWriteStream, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -34,6 +34,7 @@ const nativeFixtures = browserRoot && nativeProfile
   ? join(build, 'src', repositories.hardware, 'tests', 'rpc', 'fixtures')
   : null
 const nativeBindings = nativeFixtures ? join(nativeFixtures, 'native-model-bindings.json') : null
+const hasAuthoring = manifest.files.some(file => file.path === 'bin/cirnet-native-project.exe')
 const launcherRecords = manifest.files.filter(file => file.path === 'cirnet-native.ps1')
 assert.equal(launcherRecords.length, 1, 'Manifest must identify one launcher')
 const launcherBytes = readFileSync(launcherPath)
@@ -71,7 +72,47 @@ const childEnv = {
   } : {}),
 }
 
-function browserVirtualRun() {
+async function withNativeProject(callback) {
+  if (!hasAuthoring || !nativeFixtures) return callback('')
+  const directory = join(session, 'native-project')
+  mkdirSync(directory)
+  const helper = spawn(join(install, 'bin/cirnet-native-project.exe'),
+    [join(directory, 'native-and.cirproj'), origin], { windowsHide: true, env: childEnv })
+  const ended = new Promise((resolve, reject) => {
+    helper.once('error', reject)
+    helper.once('close', resolve)
+  })
+  helper.stderr.resume()
+  helper.stdin.on('error', () => {})
+  let timer
+  try {
+    let stdout = ''
+    const token = await Promise.race([
+      ended.then(() => { throw Error('Native Project Manager helper exited before readiness') }),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(Error('Native Project Manager helper did not become ready')), 10000)
+        helper.stdout.on('data', chunk => {
+          stdout += chunk
+          const match = /^CIRNET_NATIVE_PROJECT_TOKEN=([a-f0-9]{64})\r?$/m.exec(stdout)
+          if (match) resolve(match[1])
+        })
+      }),
+    ])
+    const result = callback(token)
+    for (const name of ['lab-library.cirlib', 'schematic.cirsch']) {
+      assert.deepEqual(readFileSync(join(directory, name)), readFileSync(join(directory, 'native-and.restored', name)))
+    }
+    return result
+  } finally {
+    clearTimeout(timer)
+    helper.stdin.end()
+    const stop = setTimeout(() => helper.kill(), 5000)
+    try { assert.equal(await ended, 0, 'Native Project Manager helper did not exit cleanly') }
+    finally { clearTimeout(stop) }
+  }
+}
+
+function browserVirtualRun(nativeToken) {
   const web = JSON.parse(readFileSync(join(install, 'web/interface-artifact.json')))
   assert.equal(web.name, repositories.interface)
   assert.equal(web.kind, 'static')
@@ -96,10 +137,12 @@ function browserVirtualRun() {
     cwd: browserRoot, encoding: 'utf8', windowsHide: true, timeout: 360000,
     env: { ...process.env, CIRNET_E2E_API_TARGET: origin, CIRNET_E2E_ADMIN_PASSWORD: password,
       CIRNET_E2E_STATIC_FINGERPRINT: web.sourceFingerprint, CIRNET_E2E_BROWSER_CACHE: browserCache,
-      CIRNET_E2E_NATIVE_PROJECTION_FILE: nativeFixtures ? join(nativeFixtures, 'native-and-v1.3.json') : '' },
+      CIRNET_E2E_NATIVE_PROJECTION_FILE: nativeFixtures ? join(nativeFixtures, 'native-and-v1.3.json') : '',
+      CIRNET_E2E_NATIVE_PROJECT_TOKEN: nativeToken },
   })
   assert.ifError(result.error)
-  const output = (result.stdout + result.stderr).replaceAll(password, '[test credential]')
+  const transcript = (result.stdout + result.stderr).replaceAll(password, '[test credential]')
+  const output = nativeToken ? transcript.replaceAll(nativeToken, '[test token]') : transcript
   writeFileSync(join(session, 'browser-virtual-run.log'), output)
   assert.equal(result.status, 0, output)
   results.push({ action: 'BrowserVirtualRun', exit: result.status })
@@ -123,6 +166,7 @@ function browserVirtualRun() {
     assert.match(native.captureSha256, /^[0-9a-f]{64}$/)
     assert.equal(native.circuitRevision, 1)
     assert.equal(native.replayedWrites, 0)
+    assert.equal(native.nativeAuthoring, Boolean(nativeToken))
   }
   return { experimentId, captureId, captureSha256, sampleCount, samples, reconnected, replayedCreate, replayedRun, native }
 }
@@ -348,7 +392,7 @@ await withInstance(data, async supervisor => {
   assert.match(await (await request(documentRoute, 200)).text(), /<script/)
   const stations = await (await request('/api/stations', 200, { headers })).json()
   assert(JSON.stringify(stations).includes('virtual'))
-  if (browserRoot) capture = browserVirtualRun()
+  if (browserRoot) capture = await withNativeProject(browserVirtualRun)
   observeProcesses(supervisor, Boolean(browserRoot))
 })
 assert.match(run(install, 'Maintenance', data, ['-DryRun']), /"dry_run":true/)

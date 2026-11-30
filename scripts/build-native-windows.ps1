@@ -101,6 +101,10 @@ cmake.exe --install $simBuild --config Release --prefix (Join-Path $session 'sim
 
 Build-Service $hardware 'cirnet-hardware'
 Build-Service $remote 'cirnet-remote'
+$nativeProject = Join-Path $web 'tools/native-project'
+if (Test-Path -LiteralPath (Join-Path $nativeProject 'Cargo.toml') -PathType Leaf) {
+    Build-Service $nativeProject 'cirnet-native-project'
+}
 $remoteBinary = Join-Path $env:CARGO_TARGET_DIR "$target/release/cirnet-remote.exe"
 $openapi = Join-Path $session 'remote-openapi.json'
 & $remoteBinary --export-openapi > $openapi
