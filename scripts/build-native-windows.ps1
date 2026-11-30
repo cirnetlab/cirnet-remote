@@ -3,6 +3,8 @@
 param(
     [Parameter(Mandatory)][string] $Selection,
     [ValidateNotNullOrEmpty()][string] $OutputParent,
+    [ValidateNotNullOrEmpty()][string] $QualifiedSimulatorCandidate,
+    [ValidatePattern('^[a-f0-9]{64}$')][string] $QualifiedSimulatorManifestSha256,
     [switch] $Offline
 )
 $ErrorActionPreference = 'Stop'
@@ -11,6 +13,9 @@ Set-StrictMode -Version Latest
 
 if (-not $IsWindows -or $env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
     throw 'Run from an x64 MSVC developer PowerShell.'
+}
+if ([bool]$QualifiedSimulatorCandidate -ne [bool]$QualifiedSimulatorManifestSha256) {
+    throw 'Supply both the qualified Simulator candidate directory and its reviewed manifest SHA-256.'
 }
 $workspace = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $repoNames = @(
@@ -94,10 +99,35 @@ $contractCrate = Join-Path $env:CARGO_TARGET_DIR "package/cirnet-contracts-nativ
 In-Directory $contracts { node scripts/check-native-package.mjs $contractPackage $contractCrate }
 $env:CIRNET_CONTRACTS_ROOT = Join-Path $contractPackage 'resources'
 
-$simBuild = Join-Path $session 'sim-build'
-cmake.exe -S $simulator -B $simBuild -G 'Visual Studio 17 2022' -A x64
-cmake.exe --build $simBuild --config Release
-cmake.exe --install $simBuild --config Release --prefix (Join-Path $session 'sim')
+if ($QualifiedSimulatorCandidate) {
+    $qualified = (Resolve-Path -LiteralPath $QualifiedSimulatorCandidate).Path
+    node (Join-Path $PSScriptRoot 'verify-native-windows.mjs') $qualified $QualifiedSimulatorManifestSha256
+    $manifest = Get-Content -LiteralPath (Join-Path $qualified 'native-manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+    $previous = $manifest.repositories[$repoNames[1]]
+    $selected = $lockedSources.repositories[$repoNames[1]]
+    $msvc = Split-Path -Leaf $env:VCToolsInstallDir.TrimEnd('\', '/')
+    $windowsSdk = $env:WindowsSDKVersion.TrimEnd('\', '/')
+    $cmake = (cmake.exe --version)[0]
+    if ($manifest.version -cne $version -or $previous.dirty -or $selected.dirty -or
+        $previous.baseRevision -cne $selected.baseRevision -or $previous.sourceSha256 -cne $selected.sourceSha256 -or
+        $manifest.toolchain.crt -cne 'static' -or $manifest.toolchain.msvc -cne $msvc -or
+        $manifest.toolchain.windowsSdk -cne $windowsSdk -or $manifest.toolchain.cmake -cne $cmake) {
+        throw 'The qualified Simulator source or build toolchain differs from this candidate.'
+    }
+    $workerPath = 'bin/cirnet-simulator-worker.exe'
+    $workerRecord = @($manifest.files | Where-Object { $_.path -ceq $workerPath })
+    if ($workerRecord.Count -ne 1) { throw 'The qualified candidate must contain one Simulator worker.' }
+    $simBin = (New-Item -ItemType Directory -Path (Join-Path $session 'sim/bin') -Force).FullName
+    $worker = Join-Path $simBin 'cirnet-simulator-worker.exe'
+    Copy-Item -LiteralPath (Join-Path $qualified $workerPath) -Destination $worker
+    if ((Get-Sha $worker) -cne $workerRecord[0].sha256) { throw 'Simulator worker changed during reuse.' }
+    Write-Host "Reused verified Simulator worker $($workerRecord[0].sha256)"
+} else {
+    $simBuild = Join-Path $session 'sim-build'
+    cmake.exe -S $simulator -B $simBuild -G 'Visual Studio 17 2022' -A x64
+    cmake.exe --build $simBuild --config Release
+    cmake.exe --install $simBuild --config Release --prefix (Join-Path $session 'sim')
+}
 
 Build-Service $hardware 'cirnet-hardware'
 Build-Service $remote 'cirnet-remote'
