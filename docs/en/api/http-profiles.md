@@ -14,6 +14,21 @@ affected clients. The published Python pair remains the compatibility and
 rollback profile. A client upgrade is required before switching that pair to
 native.
 
+## Virtual Digital candidate profile
+
+A candidate that includes the verified Contracts Virtual Digital fragment exports six additional operations. Pair Interface clients with the SDK generated from that exact `/openapi.json`.
+
+| Operation | Route |
+| --- | --- |
+| Validate a CircuitGraph 1.3 projection | POST `/api/v3/circuits/validate` |
+| List or create circuit records in an owned project | GET or POST `/api/v3/projects/{project_id}/circuits` |
+| Read or save a circuit record | GET or PUT `/api/v3/circuits/{document_id}` |
+| Create a simulation experiment from a saved circuit revision | POST `/api/v3/experiments` |
+
+The circuit saves use the Remote revision for concurrency. The CircuitGraph provenance carries the native project and resource identities. Experiment creation copies the selected Remote revision into the experiment snapshot. Existing experiment operations handle Run, Stop, results and NCAP download. Select a station advertising Virtual Digital and configure its exact native model bindings before execution.
+
+Use the existing v2 interface for CircuitGraph 1.0–1.2 documents, physical preview and assignments.
+
 ## Retired operations
 
 Methods and paths below are from the frozen handoff. Success status remains

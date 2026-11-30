@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Added
+
+- Serve the Virtual Digital HTTP profile when the selected Contracts resources include its verified handoff. Store CircuitGraph 1.3 in owner-scoped circuit revisions and create virtual experiments from an exact revision.
+
 ### Changed
 
 - Let Windows candidate source selection stage an exact local Contracts production commit while the checkout stays on the Foundation activation commit.

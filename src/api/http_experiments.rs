@@ -115,7 +115,10 @@ pub async fn dispatch(
     request_id: &str,
 ) -> Option<Result<Response, ApiError>> {
     let decoded = decode_path(uri.path());
-    let (v2, route) = if let Some(route) = decoded.strip_prefix("/api/v2/") {
+    let virtual_digital = decoded.starts_with("/api/v3/");
+    let (v2, route) = if let Some(route) = decoded.strip_prefix("/api/v3/") {
+        (true, route)
+    } else if let Some(route) = decoded.strip_prefix("/api/v2/") {
         (true, route)
     } else if let Some(route) = decoded.strip_prefix("/api/") {
         (false, route)
@@ -132,7 +135,11 @@ pub async fn dispatch(
         ["experiments", _, "results"] if !v2 && *method == Method::GET => "get",
         ["experiments", _, "run"] if !v2 && *method == Method::POST => "run",
         ["experiments", _, "stop"] if !v2 && *method == Method::POST => "stop",
-        ["experiments", _, "document-reference"] if v2 && *method == Method::GET => "document",
+        ["experiments", _, "document-reference"]
+            if v2 && !virtual_digital && *method == Method::GET =>
+        {
+            "document"
+        }
         ["experiments", _, "instruments"] if !v2 && *method == Method::POST => "instrument",
         ["experiments", _, "instruments", "access"] if !v2 && *method == Method::GET => "access",
         ["experiments", _, "instruments", "generator"] if !v2 && *method == Method::POST => {
@@ -160,13 +167,27 @@ pub async fn dispatch(
                 "create" => {
                     let body = contract_body_profile(
                         &state.registry,
-                        "ExperimentCreateV2",
+                        if virtual_digital {
+                            "VirtualExperimentCreate"
+                        } else {
+                            "ExperimentCreateV2"
+                        },
                         "structural",
                         body,
                     )?;
                     let key = header(headers, "Idempotency-Key", false, false)?;
                     manager
-                        .create(context, &body, key, Some(request_id), true)
+                        .create(
+                            context,
+                            &body,
+                            key,
+                            Some(request_id),
+                            if virtual_digital {
+                                crate::projects::CircuitProfile::VirtualDigital
+                            } else {
+                                crate::projects::CircuitProfile::Placement
+                            },
+                        )
                         .await?
                 }
                 "list" => manager.list(owner).await?,
@@ -196,6 +217,9 @@ pub async fn dispatch(
                 }
                 "document" => {
                     let mut value = manager.document_reference(owner, parts[1]).await?;
+                    if value["graph_schema_version"] == "1.3" {
+                        return Err(ApiError::new("NOT_FOUND", 404));
+                    }
                     value["schema_version"] = json!("2.0");
                     value
                 }

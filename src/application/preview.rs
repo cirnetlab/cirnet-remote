@@ -8,6 +8,7 @@ const PREVIEW_FAILURE: &str = "The physical preview could not compile or settle 
 pub enum GraphVersion {
     V1,
     V2,
+    V3,
 }
 
 pub fn validate_graph(
@@ -19,6 +20,7 @@ pub fn validate_graph(
     let message = match version {
         GraphVersion::V1 => "Circuit Graph is structurally valid.",
         GraphVersion::V2 => "Circuit Graph is structurally and mechanically valid.",
+        GraphVersion::V3 => "CircuitGraph 1.3 is structurally valid.",
     };
     Ok(json!({"valid":true,"code":"OK","message":message}))
 }
@@ -95,6 +97,12 @@ fn validated_graph(
     version: GraphVersion,
 ) -> Result<Value, ApiError> {
     let schema = graph.get("schema_version").and_then(Value::as_str);
+    if version == GraphVersion::V3 && schema != Some("1.3") {
+        return Err(validation_error(
+            "UNSUPPORTED_SCHEMA_VERSION",
+            "Expected CircuitGraph 1.3.",
+        ));
+    }
     if version == GraphVersion::V1
         && let Some(schema) = schema
         && !matches!(schema, "1.0" | "1.1")
@@ -125,6 +133,7 @@ fn validated_graph(
             ("CircuitGraph", &legacy_graph)
         }
         GraphVersion::V2 => ("AnySupportedCircuitGraph", graph),
+        GraphVersion::V3 => ("CircuitGraphV13", graph),
     };
     let validated = registry
         .validate(contract, "structural", instance)
@@ -144,6 +153,9 @@ fn validated_graph(
             }
             _ => ApiError::new("INTERNAL_ERROR", 500),
         })?;
+    if version == GraphVersion::V3 {
+        return Ok(validated);
+    }
     validate_design(registry, &validated).map_err(|error| {
         if error.status == 422 {
             validation_error("SCHEMA_VALIDATION_ERROR", &error.message)
@@ -352,6 +364,12 @@ mod tests;
 /// An unparsed HTTP byte body is not a CircuitGraph. Preserve the legacy
 /// endpoint's diagnostic without converting bytes into an accepted graph.
 pub(crate) fn raw_graph_error(registry: &Registry, body: &[u8], version: GraphVersion) -> ApiError {
+    if version == GraphVersion::V3 {
+        return validation_error(
+            "SCHEMA_VALIDATION_ERROR",
+            "Expected a JSON CircuitGraph 1.3.",
+        );
+    }
     if version == GraphVersion::V1 {
         return validation_error(
             "SCHEMA_VALIDATION_ERROR",

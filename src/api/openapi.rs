@@ -3,6 +3,16 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, path::Path};
 pub const SHA256: &str = "dc39c874386eba2b58f8b5c631cbee0d63ded86cf287aea63f54e4a237ff8f08";
+const VIRTUAL_DIGITAL_SHA256: &str =
+    "c70af95fddc25150e5e68acf22b958c0864bb637f12cf9f92ae94d80d469d3fd";
+const VIRTUAL_OPERATIONS: &[&str] = &[
+    "validateVirtualCircuit",
+    "listVirtualCircuits",
+    "createVirtualCircuit",
+    "getVirtualCircuit",
+    "saveVirtualCircuit",
+    "createVirtualExperiment",
+];
 const RETIRED_OPERATIONS: &[&str] = &[
     "validateCircuit",
     "previewCircuit",
@@ -65,8 +75,43 @@ pub fn load(root: &Path, implemented: &[&str]) -> Result<Vec<u8>, String> {
         "description": "Only the legacy capture media type was requested",
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorEnvelope"}}}
     }));
-    check_inventory(&value, implemented)?;
+    let virtual_profile = root.join("contracts/api/virtual-digital.openapi.json");
+    let implemented = match std::fs::read(&virtual_profile) {
+        Ok(bytes) => {
+            if format!("{:x}", Sha256::digest(&bytes)) != VIRTUAL_DIGITAL_SHA256 {
+                return Err("Virtual Digital OpenAPI handoff digest mismatch".into());
+            }
+            let profile: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| "Virtual Digital OpenAPI handoff invalid")?;
+            merge_virtual_profile(&mut value, &profile)?;
+            [implemented, VIRTUAL_OPERATIONS].concat()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => implemented.to_vec(),
+        Err(_) => return Err("Virtual Digital OpenAPI handoff unavailable".into()),
+    };
+    check_inventory(&value, &implemented)?;
     serde_json::to_vec(&value).map_err(|_| "OpenAPI serialization failed".into())
+}
+fn merge_virtual_profile(document: &mut Value, profile: &Value) -> Result<(), String> {
+    for pointer in ["/paths", "/components/schemas"] {
+        let overlay = profile
+            .pointer(pointer)
+            .and_then(Value::as_object)
+            .ok_or("Virtual Digital OpenAPI collection unavailable")?;
+        let target = document
+            .pointer_mut(pointer)
+            .and_then(Value::as_object_mut)
+            .ok_or("OpenAPI collection unavailable")?;
+        for (key, entry) in overlay {
+            if target.contains_key(key) {
+                return Err(
+                    "Virtual Digital OpenAPI must preserve existing operations and types".into(),
+                );
+            }
+            target.insert(key.clone(), entry.clone());
+        }
+    }
+    Ok(())
 }
 fn check_inventory(document: &Value, implemented: &[&str]) -> Result<(), String> {
     let mut exported = BTreeSet::new();
@@ -149,6 +194,8 @@ impl Routes {
                         || name == "CircuitDelete"
                         || name.starts_with("AssignmentAuthoring")
                         || name == "ExperimentCreateV2"
+                        || name.starts_with("Virtual")
+                        || name == "CircuitGraphV13"
                     {
                         "structural"
                     } else {

@@ -4,6 +4,7 @@ use crate::{
     compiler,
     db::runtime::{Create, OperationInsert, OperationKey, OperationUpdate},
     preview::{self, GraphVersion},
+    projects::CircuitProfile,
 };
 use operations::{operation_key, request_fingerprint};
 use uuid::Uuid;
@@ -15,13 +16,14 @@ impl ExperimentManager {
         payload: &Value,
         key: Option<&str>,
         request_id: Option<&str>,
-        v2: bool,
+        profile: impl Into<CircuitProfile>,
     ) -> Result<Value, ApiError> {
         let manager = self.clone();
         let context = context.clone();
         let payload = payload.clone();
         let key = key.map(str::to_owned);
         let request_id = request_id.map(str::to_owned);
+        let profile = profile.into();
         self.owned(async move {
             manager
                 .create_inner(
@@ -29,7 +31,7 @@ impl ExperimentManager {
                     &payload,
                     key.as_deref(),
                     request_id.as_deref(),
-                    v2,
+                    profile,
                 )
                 .await
         })
@@ -42,7 +44,7 @@ impl ExperimentManager {
         request: &Value,
         key: Option<&str>,
         request_id: Option<&str>,
-        v2: bool,
+        profile: CircuitProfile,
     ) -> Result<Value, ApiError> {
         if self.closing() {
             return Err(ApiError::new("UNAVAILABLE", 503));
@@ -57,8 +59,15 @@ impl ExperimentManager {
             scope: "",
             key,
         });
+        let virtual_digital = profile == CircuitProfile::VirtualDigital;
         let fingerprint = operation
-            .map(|_| request_fingerprint(request))
+            .map(|_| {
+                if virtual_digital {
+                    request_fingerprint(&json!({"profile": "3.0", "request": request}))
+                } else {
+                    request_fingerprint(request)
+                }
+            })
             .transpose()?;
         let guard = operation
             .map(|identity| self.0.operation_guards.lock(identity))
@@ -86,6 +95,14 @@ impl ExperimentManager {
             .await
             .map_err(gateway)?;
         let caps_json = self.validate_capabilities(&caps)?;
+        if virtual_digital
+            && (caps.mode != "simulation"
+                || request.get("circuit_document_id").is_none()
+                || request.get("circuit_revision").is_none()
+                || request.get("assignment_id").is_some())
+        {
+            return Err(invalid());
+        }
         let assignment = match request["assignment_id"].as_str() {
             Some(id) => Some(self.0.assignments.resolve_snapshot(owner, id).await?),
             None => None,
@@ -110,9 +127,18 @@ impl ExperimentManager {
             let snapshot = self
                 .0
                 .projects
-                .get_circuit(owner, id, Some(revision), true)
+                .get_circuit(
+                    owner,
+                    id,
+                    Some(revision),
+                    if virtual_digital {
+                        CircuitProfile::VirtualDigital
+                    } else {
+                        CircuitProfile::Placement
+                    },
+                )
                 .await?;
-            if !v2 && snapshot["graph_schema_version"] == "1.2" {
+            if profile == CircuitProfile::Legacy && snapshot["graph_schema_version"] == "1.2" {
                 return Err(ApiError::new("UNSUPPORTED_DOCUMENT_VERSION", 422));
             }
             (
@@ -124,8 +150,16 @@ impl ExperimentManager {
         };
 
         if caps.mode == "simulation" {
-            preview::validate_graph(&self.0.registry, &graph, GraphVersion::V2)
-                .map_err(|error| ApiError::new(error.code, error.status))?;
+            preview::validate_graph(
+                &self.0.registry,
+                &graph,
+                if virtual_digital {
+                    GraphVersion::V3
+                } else {
+                    GraphVersion::V2
+                },
+            )
+            .map_err(|error| ApiError::new(error.code, error.status))?;
         } else if assignment_definition.is_none() {
             return Err(ApiError::new("ASSIGNMENT_REQUIRED", 422));
         }

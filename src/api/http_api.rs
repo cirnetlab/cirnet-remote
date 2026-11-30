@@ -465,6 +465,7 @@ async fn dispatch(
     if method == Method::POST {
         let operation = match path {
             "/api/v2/circuits/validate" => Some((GraphVersion::V2, false)),
+            "/api/v3/circuits/validate" => Some((GraphVersion::V3, false)),
             "/api/v2/circuits/physical-preview" => Some((GraphVersion::V2, true)),
             _ => None,
         };
@@ -638,7 +639,9 @@ async fn handle(State(state): State<Arc<AppState>>, mut request: Request) -> Res
                 Boundary::Matched { body_profile } => {
                     let any_graph = matches!(
                         path.as_str(),
-                        "/api/v2/circuits/validate" | "/api/v2/circuits/physical-preview"
+                        "/api/v2/circuits/validate"
+                            | "/api/v2/circuits/physical-preview"
+                            | "/api/v3/circuits/validate"
                     );
                     if !any_graph
                         && !body.is_empty()

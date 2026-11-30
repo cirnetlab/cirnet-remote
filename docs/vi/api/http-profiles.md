@@ -13,6 +13,21 @@ quyết định ngừng hỗ trợ. Các client bị ảnh hưởng có thay đ�
 thích source, wire HTTP và hành vi. Cặp Python đã phát hành là hồ sơ
 tương thích và khôi phục. Nâng cấp client trước khi chuyển cặp đó sang native.
 
+## Hồ sơ ứng viên Virtual Digital
+
+Ứng viên có fragment Virtual Digital đã xác minh từ Contracts sẽ xuất thêm sáu thao tác. Ghép client Interface với SDK sinh từ đúng bản `/openapi.json` đó.
+
+| Thao tác | Route |
+| --- | --- |
+| Xác thực bản chiếu CircuitGraph 1.3 | POST `/api/v3/circuits/validate` |
+| Liệt kê hoặc tạo bản ghi mạch trong dự án thuộc quyền sở hữu | GET hoặc POST `/api/v3/projects/{project_id}/circuits` |
+| Đọc hoặc lưu bản ghi mạch | GET hoặc PUT `/api/v3/circuits/{document_id}` |
+| Tạo thí nghiệm mô phỏng từ revision mạch đã lưu | POST `/api/v3/experiments` |
+
+Lệnh lưu dùng revision của Remote để kiểm soát ghi đồng thời. Dữ liệu nguồn gốc trong CircuitGraph giữ định danh dự án native và tài nguyên. Khi tạo thí nghiệm, Remote sao chép revision được chọn vào bản chụp thí nghiệm. Dùng các thao tác hiện có để Run, Stop, đọc kết quả và tải NCAP. Chọn trạm công bố khả năng Virtual Digital và cấu hình ánh xạ model native chính xác trước khi chạy.
+
+Dùng v2 cho tài liệu CircuitGraph 1.0–1.2, xem trước bố trí vật lý và bài tập.
+
 ## Operation đã ngừng hỗ trợ
 
 Method và path lấy từ handoff đóng băng. Mã thành công của từng thao tác

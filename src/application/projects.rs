@@ -14,6 +14,43 @@ use std::{
 };
 
 pub const MAX_REVISION: i64 = 9_007_199_254_740_991;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CircuitProfile {
+    Legacy,
+    Placement,
+    VirtualDigital,
+}
+impl From<bool> for CircuitProfile {
+    fn from(v2: bool) -> Self {
+        if v2 { Self::Placement } else { Self::Legacy }
+    }
+}
+impl CircuitProfile {
+    pub fn version(self) -> &'static str {
+        match self {
+            Self::Legacy => "1.0",
+            Self::Placement => "2.0",
+            Self::VirtualDigital => "3.0",
+        }
+    }
+    pub fn supports(self, graph: &str) -> bool {
+        match self {
+            Self::Legacy => matches!(graph, "1.0" | "1.1"),
+            Self::Placement => matches!(graph, "1.0" | "1.1" | "1.2"),
+            Self::VirtualDigital => graph == "1.3",
+        }
+    }
+    pub fn write_contract(self, create: bool) -> &'static str {
+        match (self, create) {
+            (Self::Legacy, true) => "CircuitCreate",
+            (Self::Legacy, false) => "CircuitSave",
+            (Self::Placement, true) => "CircuitCreateV2",
+            (Self::Placement, false) => "CircuitSaveV2",
+            (Self::VirtualDigital, true) => "VirtualCircuitCreate",
+            (Self::VirtualDigital, false) => "VirtualCircuitSave",
+        }
+    }
+}
 pub(crate) fn revision(value: &Value) -> Result<i64, ApiError> {
     crate::numeric::bounded_integer(value, 1, MAX_REVISION)
         .ok_or_else(|| ApiError::new("INVALID_CONTRACT", 422))
@@ -67,13 +104,17 @@ pub fn project_view(row: &ProjectRow) -> Value {
     json!({"schema_version":"1.0","project_id":row.project_id,"owner_id":row.owner_id,"name":row.name,
  "description":row.description,"revision":row.revision,"created_at":row.created_at,"updated_at":row.updated_at,"access_scope":"private"})
 }
-pub fn circuit_summary(row: &CircuitRow, v2: bool) -> Value {
-    json!({"schema_version":if v2{"2.0"}else{"1.0"},"document_id":row.document_id,"project_id":row.project_id,
+pub fn circuit_summary(row: &CircuitRow, profile: impl Into<CircuitProfile>) -> Value {
+    json!({"schema_version":profile.into().version(),"document_id":row.document_id,"project_id":row.project_id,
  "owner_id":row.owner_id,"name":row.name,"graph_schema_version":row.graph_schema_version,"revision":row.revision,
  "created_at":row.created_at,"updated_at":row.updated_at})
 }
-pub fn circuit_document(row: &CircuitRow, snapshot: CircuitRevisionRow, v2: bool) -> Value {
-    let mut value = circuit_summary(row, v2);
+pub fn circuit_document(
+    row: &CircuitRow,
+    snapshot: CircuitRevisionRow,
+    profile: impl Into<CircuitProfile>,
+) -> Value {
+    let mut value = circuit_summary(row, profile);
     value["revision"] = json!(snapshot.revision);
     value["name"] = json!(snapshot.name);
     value["graph_schema_version"] = json!(snapshot.graph_schema_version);
@@ -158,7 +199,12 @@ impl ProjectService {
             registry,
         }
     }
-    fn request(&self, name: &str, payload: &Value, v2: bool) -> Result<Value, ApiError> {
+    fn request(
+        &self,
+        name: &str,
+        payload: &Value,
+        profile: impl Into<CircuitProfile>,
+    ) -> Result<Value, ApiError> {
         let value = self
             .registry
             .validate(name, "structural", payload)
@@ -175,12 +221,16 @@ impl ProjectService {
             if raw.len() > 2_000_000 {
                 return Err(ApiError::new("DOCUMENT_TOO_LARGE", 422));
             }
-            if v2 {
+            if profile.into() == CircuitProfile::Placement {
                 self.registry
                     .validate("AnySupportedCircuitGraph", "structural", graph)
                     .map_err(contract_error)?;
                 crate::preview::validate_design(&self.registry, graph)
                     .map_err(|_| ApiError::new("INVALID_CONFIGURATION", 422))?;
+            } else if graph["schema_version"] == "1.3" {
+                self.registry
+                    .validate("CircuitGraphV13", "structural", graph)
+                    .map_err(contract_error)?;
             }
         }
         Ok(value)
@@ -311,17 +361,10 @@ impl ProjectService {
         ctx: &SessionContext,
         pid: &str,
         payload: &Value,
-        v2: bool,
+        profile: impl Into<CircuitProfile>,
     ) -> Result<Value, ApiError> {
-        let value = self.request(
-            if v2 {
-                "CircuitCreateV2"
-            } else {
-                "CircuitCreate"
-            },
-            payload,
-            v2,
-        )?;
+        let profile = profile.into();
+        let value = self.request(profile.write_contract(true), payload, profile)?;
         let owner = owner(ctx)?;
         let time = now();
         let id = uuid::Uuid::new_v4().simple().to_string();
@@ -351,7 +394,7 @@ impl ProjectService {
         };
         snapshot(&mut tx, owner, &row, &value["graph"]).await?;
         audit(&mut tx, owner, "CIRCUIT_CREATED", &id).await?;
-        let mut result = circuit_summary(&row, v2);
+        let mut result = circuit_summary(&row, profile);
         result["graph"] = value["graph"].clone();
         tx.commit().await.map_err(internal)?;
         Ok(result)
@@ -361,18 +404,15 @@ impl ProjectService {
         ctx: &SessionContext,
         id: &str,
         payload: &Value,
-        v2: bool,
+        profile: impl Into<CircuitProfile>,
     ) -> Result<Value, ApiError> {
-        let value = self.request(
-            if v2 { "CircuitSaveV2" } else { "CircuitSave" },
-            payload,
-            v2,
-        )?;
+        let profile = profile.into();
+        let value = self.request(profile.write_contract(false), payload, profile)?;
         let owner = owner(ctx)?;
         let base = revision(&value["base_revision"])?;
         let mut tx = self.begin(ctx).await?;
         let existing = circuit(&mut tx, id, owner).await?;
-        if !v2 && existing.graph_schema_version == "1.2" {
+        if !profile.supports(&existing.graph_schema_version) {
             return Err(ApiError::new("UNSUPPORTED_DOCUMENT_VERSION", 422));
         }
         let sql=format!("UPDATE circuit_documents SET name=$1,graph_schema_version=$2,revision=revision+1,updated_at=$3
@@ -402,7 +442,7 @@ impl ProjectService {
         };
         snapshot(&mut tx, owner, &row, &value["graph"]).await?;
         audit(&mut tx, owner, "CIRCUIT_SAVED", id).await?;
-        let mut result = circuit_summary(&row, v2);
+        let mut result = circuit_summary(&row, profile);
         result["graph"] = value["graph"].clone();
         tx.commit().await.map_err(internal)?;
         Ok(result)
@@ -439,7 +479,7 @@ impl ProjectService {
         owner: &str,
         id: &str,
         revision: Option<i64>,
-        v2: bool,
+        profile: impl Into<CircuitProfile>,
     ) -> Result<Value, ApiError> {
         if let Some(revision) = revision {
             self.request("CircuitDelete", &json!({"base_revision":revision}), false)?;
@@ -455,9 +495,10 @@ impl ProjectService {
             .await
             .map_err(internal)?
             .ok_or_else(|| ApiError::new("REVISION_NOT_FOUND", 404))?;
-        if !v2 && snapshot.graph_schema_version == "1.2" {
+        let profile = profile.into();
+        if !profile.supports(&snapshot.graph_schema_version) {
             return Err(ApiError::new("UNSUPPORTED_DOCUMENT_VERSION", 422));
         }
-        Ok(circuit_document(&row, snapshot, v2))
+        Ok(circuit_document(&row, snapshot, profile))
     }
 }
