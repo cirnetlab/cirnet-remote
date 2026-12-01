@@ -3,10 +3,7 @@ use cirnet_remote_native::{auth, config::Config, db::WriteDb, projects::ProjectS
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 fn graph() -> Value {
-    json!({"schema_version":"1.1","circuit_id":"embedded-original",
-"modules":[{"id":"R","type":"RESISTOR_AXIAL","position":{"x":1,"y":2.5,"z":0},
-"properties":{"resistance_ohm":1000,"custom-supported":{"nested":[null,true,4]}}}],
-"connections":[],"metadata":{"foreign-extension":{"values":[1,null,{"keep":"exact"}]},"name":"Original import name"}})
+    serde_json::from_str(include_str!("fixtures/assignment-reference-v1.3.json")).unwrap()
 }
 async fn lifecycle(url: &str, fixture: &Value) {
     let config = Config::from_vars(
@@ -44,12 +41,7 @@ async fn lifecycle(url: &str, fixture: &Value) {
     assert_eq!(project["revision"], 1);
     let pid = project["project_id"].as_str().unwrap();
     let document = service
-        .create_circuit(
-            &owner,
-            pid,
-            &json!({"name":"Server name","graph":graph()}),
-            false,
-        )
+        .create_circuit(&owner, pid, &json!({"name":"Server name","graph":graph()}))
         .await
         .unwrap();
     let did = document["document_id"].as_str().unwrap();
@@ -57,14 +49,14 @@ async fn lifecycle(url: &str, fixture: &Value) {
     assert_eq!(document["graph"], graph());
     assert_eq!(
         service
-            .get_circuit(owner.owner_id.as_deref().unwrap(), did, None, false)
+            .get_circuit(owner.owner_id.as_deref().unwrap(), did, None)
             .await
             .unwrap(),
         document
     );
     assert_eq!(
         service
-            .get_circuit(other.owner_id.as_deref().unwrap(), did, None, false)
+            .get_circuit(other.owner_id.as_deref().unwrap(), did, None)
             .await
             .unwrap_err()
             .code,
@@ -75,7 +67,6 @@ async fn lifecycle(url: &str, fixture: &Value) {
             &other,
             did,
             &json!({"base_revision":1,"name":"stolen","graph":graph()}),
-            false,
         )
         .await
         .unwrap_err();
@@ -85,8 +76,8 @@ async fn lifecycle(url: &str, fixture: &Value) {
     let a = json!({"base_revision":1,"name":"first","graph":graph()});
     let b = json!({"base_revision":1,"name":"second","graph":graph()});
     let (left, right) = tokio::join!(
-        service.save_circuit(&owner, did, &a, false),
-        peer.save_circuit(&peer_context, did, &b, false)
+        service.save_circuit(&owner, did, &a),
+        peer.save_circuit(&peer_context, did, &b)
     );
     assert_eq!(usize::from(left.is_ok()) + usize::from(right.is_ok()), 1);
     let (saved, error) = if let (Ok(saved), Err(error)) = (&left, &right) {
@@ -98,14 +89,14 @@ async fn lifecycle(url: &str, fixture: &Value) {
     assert_eq!(error.current_revision, Some(2));
     assert_eq!(
         service
-            .get_circuit(owner.owner_id.as_deref().unwrap(), did, None, false)
+            .get_circuit(owner.owner_id.as_deref().unwrap(), did, None)
             .await
             .unwrap(),
         *saved
     );
     assert_eq!(
         service
-            .get_circuit(owner.owner_id.as_deref().unwrap(), did, Some(1), false)
+            .get_circuit(owner.owner_id.as_deref().unwrap(), did, Some(1))
             .await
             .unwrap()["graph"],
         graph()
@@ -140,7 +131,7 @@ async fn lifecycle(url: &str, fixture: &Value) {
     assert_eq!(deleted["revision"], 3);
     assert_eq!(
         service
-            .get_circuit(owner.owner_id.as_deref().unwrap(), did, None, false)
+            .get_circuit(owner.owner_id.as_deref().unwrap(), did, None)
             .await
             .unwrap_err()
             .code,
@@ -157,21 +148,11 @@ async fn lifecycle(url: &str, fixture: &Value) {
         .unwrap();
     let cap_pid = capped["project_id"].as_str().unwrap();
     let first = service
-        .create_circuit(
-            &owner,
-            cap_pid,
-            &json!({"name":"first","graph":graph()}),
-            false,
-        )
+        .create_circuit(&owner, cap_pid, &json!({"name":"first","graph":graph()}))
         .await
         .unwrap();
     let last = service
-        .create_circuit(
-            &owner,
-            cap_pid,
-            &json!({"name":"limit","graph":graph()}),
-            false,
-        )
+        .create_circuit(&owner, cap_pid, &json!({"name":"limit","graph":graph()}))
         .await
         .unwrap();
     let last_id = last["document_id"].as_str().unwrap();

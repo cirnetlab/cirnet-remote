@@ -256,6 +256,7 @@ impl ExperimentManager {
         touched: &mut bool,
     ) -> Flow<()> {
         let row = self.current_execution(id, reservation).await?;
+        super::requests::require_canonical_reference(&row.payload)?;
         let station = field(&row.payload, "station_id")?;
         let mode = field(&row.payload, "mode")?;
         let target = target(&row.payload)?;

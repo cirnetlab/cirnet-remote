@@ -3,7 +3,6 @@ use crate::{auth::SessionContext, error::ApiError, http_api::AppState, projects}
 use axum::response::{IntoResponse, Response};
 use cirnet_contracts_native::validation::{Registry, ValidationError};
 use http::{Method, StatusCode};
-use projects::CircuitProfile;
 use serde_json::{Value, json};
 
 pub fn decode_path(path: &str) -> String {
@@ -112,27 +111,21 @@ pub async fn dispatch(
     let decoded = decode_path(uri.path());
     let path = decoded.as_str();
     let owner = context.owner_id.as_deref().unwrap_or_default();
-    let (profile, route) = if let Some(route) = path.strip_prefix("/api/v3/") {
-        (CircuitProfile::VirtualDigital, route)
-    } else if let Some(route) = path.strip_prefix("/api/v2/") {
-        (CircuitProfile::Placement, route)
-    } else if let Some(route) = path.strip_prefix("/api/") {
-        (CircuitProfile::Legacy, route)
+    let (canonical_path, route) = if let Some(route) = path.strip_prefix("/api/v3/") {
+        (true, route)
     } else {
-        return None;
+        (false, path.strip_prefix("/api/")?)
     };
-    let v2 = profile != CircuitProfile::Legacy;
-    let virtual_digital = profile == CircuitProfile::VirtualDigital;
     let parts: Vec<_> = route.split('/').collect();
     let kind = match parts.as_slice() {
-        ["projects"] if !v2 && *method == Method::POST => Some("create_project"),
-        ["projects", _] if !v2 && *method == Method::PATCH => Some("update_project"),
-        ["projects", _] if !v2 && *method == Method::DELETE => Some("delete_project"),
-        ["projects", _, "circuits"] if v2 && *method == Method::GET => Some("list"),
-        ["projects", _, "circuits"] if v2 && *method == Method::POST => Some("create"),
-        ["circuits", _] if v2 && *method == Method::GET => Some("get"),
-        ["circuits", _] if v2 && *method == Method::PUT => Some("save"),
-        ["circuits", _] if !v2 && *method == Method::DELETE => Some("delete"),
+        ["projects"] if !canonical_path && *method == Method::POST => Some("create_project"),
+        ["projects", _] if !canonical_path && *method == Method::PATCH => Some("update_project"),
+        ["projects", _] if !canonical_path && *method == Method::DELETE => Some("delete_project"),
+        ["projects", _, "circuits"] if canonical_path && *method == Method::GET => Some("list"),
+        ["projects", _, "circuits"] if canonical_path && *method == Method::POST => Some("create"),
+        ["circuits", _] if canonical_path && *method == Method::GET => Some("get"),
+        ["circuits", _] if canonical_path && *method == Method::PUT => Some("save"),
+        ["circuits", _] if !canonical_path && *method == Method::DELETE => Some("delete"),
         _ => None,
     }?;
     Some(async{
@@ -154,12 +147,12 @@ pub async fn dispatch(
    },
    "list"=>{
     owned_project(state,parts[1],owner).await?;
-    let cursor_kind=if virtual_digital {"virtual_circuits"} else {"circuits"};
+    let cursor_kind="virtual_circuits";
     let(limit,after)=crate::http_api::page(uri.query(),cursor_kind,parts[1])?;
-    let rows=state.db.list_circuits_for_profile(owner,parts[1],after,limit+1,virtual_digital).await.map_err(|_|ApiError::new("UNAVAILABLE",503))?;
+    let rows=state.db.list_circuits(owner,parts[1],after,limit+1).await.map_err(|_|ApiError::new("UNAVAILABLE",503))?;
     let shown:Vec<_>=rows.iter().take(limit as usize).collect();
     let cursor=if rows.len()>limit as usize{Some(crate::http_api::next_cursor(rows[limit as usize-1].sequence,cursor_kind,parts[1]))}else{None};
-    Ok(response(json!({"schema_version":profile.version(),"items":shown.iter().map(|row|projects::circuit_summary(row,profile)).collect::<Vec<_>>(),
+    Ok(response(json!({"schema_version":"3.0","items":shown.iter().map(|row|projects::circuit_summary(row)).collect::<Vec<_>>(),
      "next_cursor":cursor}),StatusCode::OK,false))
    },
    "get"=>{
@@ -169,14 +162,14 @@ pub async fn dispatch(
     owned_project(state,&row.project_id,owner).await?;
     let snapshot=state.db.circuit_revision(&row.document_id,row.revision).await.map_err(|_|ApiError::new("UNAVAILABLE",503))?
      .ok_or_else(||ApiError::new("NOT_FOUND",404))?;
-    if !profile.supports(&snapshot.graph_schema_version) {return Err(ApiError::new("UNSUPPORTED_DOCUMENT_VERSION",422));}
-    Ok(response(projects::circuit_document(&row,snapshot,profile),StatusCode::OK,true))
+    if snapshot.graph_schema_version != "1.3" {return Err(ApiError::new("UNSUPPORTED_DOCUMENT_VERSION",422));}
+    Ok(response(projects::circuit_document(&row,snapshot),StatusCode::OK,true))
    },
    "create"|"save"=>{
-    let contract=profile.write_contract(kind=="create");
+    let contract=if kind=="create" {"VirtualCircuitCreate"} else {"VirtualCircuitSave"};
     let value=contract_body(&state.registry,contract,body)?;let writer=write_service(state)?;
-    let result=if kind=="create"{writer.create_circuit(context,parts[1],&value,profile).await}
-     else{writer.save_circuit(context,parts[1],&value,profile).await}.map_err(error)?;
+    let result=if kind=="create"{writer.create_circuit(context,parts[1],&value).await}
+     else{writer.save_circuit(context,parts[1],&value).await}.map_err(error)?;
     Ok(response(result,if kind=="create"{StatusCode::CREATED}else{StatusCode::OK},true))
    },
    "delete"=>{

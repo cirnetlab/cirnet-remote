@@ -3,11 +3,52 @@ use crate::stop_probe::{Phase, StopPhaseTrace, mark_stop_phase};
 use crate::{
     compiler,
     db::runtime::{Create, OperationInsert, OperationKey, OperationUpdate},
-    preview::{self, GraphVersion},
-    projects::CircuitProfile,
+    preview,
 };
 use operations::{operation_key, request_fingerprint};
 use uuid::Uuid;
+
+#[derive(Clone, Copy)]
+pub enum ExperimentMode {
+    Virtual,
+    Physical,
+}
+
+impl ExperimentMode {
+    fn station_mode(self) -> &'static str {
+        match self {
+            Self::Virtual => "simulation",
+            Self::Physical => "hardware",
+        }
+    }
+}
+
+fn canonical_reference_source(payload: &Value) -> Option<&'static str> {
+    let graph = &payload["_circuit_graph"];
+    let reference = &payload["_document_reference"];
+    match (&payload["mode"], graph, reference) {
+        (mode, graph, reference)
+            if (mode == "simulation" || mode == "hardware")
+                && graph["schema_version"] == "1.3"
+                && reference["document_id"].as_str().is_some_and(|id| !id.is_empty())
+                && crate::projects::revision(&reference["revision"]).is_ok() =>
+        {
+            Some("SAVED_DOCUMENT")
+        }
+        (mode, Value::Null, Value::Null)
+            if mode == "hardware" && payload["_assignment_snapshot"]["schema_version"] == "3.0" =>
+        {
+            Some("ASSIGNMENT_CONTEXT")
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn require_canonical_reference(payload: &Value) -> Result<(), ApiError> {
+    canonical_reference_source(payload)
+        .map(|_| ())
+        .ok_or_else(|| ApiError::new("UNSUPPORTED_DOCUMENT_VERSION", 422))
+}
 
 impl ExperimentManager {
     pub async fn create(
@@ -16,14 +57,13 @@ impl ExperimentManager {
         payload: &Value,
         key: Option<&str>,
         request_id: Option<&str>,
-        profile: impl Into<CircuitProfile>,
+        mode: ExperimentMode,
     ) -> Result<Value, ApiError> {
         let manager = self.clone();
         let context = context.clone();
         let payload = payload.clone();
         let key = key.map(str::to_owned);
         let request_id = request_id.map(str::to_owned);
-        let profile = profile.into();
         self.owned(async move {
             manager
                 .create_inner(
@@ -31,7 +71,7 @@ impl ExperimentManager {
                     &payload,
                     key.as_deref(),
                     request_id.as_deref(),
-                    profile,
+                    mode,
                 )
                 .await
         })
@@ -44,7 +84,7 @@ impl ExperimentManager {
         request: &Value,
         key: Option<&str>,
         request_id: Option<&str>,
-        profile: CircuitProfile,
+        mode: ExperimentMode,
     ) -> Result<Value, ApiError> {
         if self.closing() {
             return Err(ApiError::new("UNAVAILABLE", 503));
@@ -59,14 +99,15 @@ impl ExperimentManager {
             scope: "",
             key,
         });
-        let virtual_digital = profile == CircuitProfile::VirtualDigital;
+        // Preserve the existing Virtual Digital idempotency fingerprint. Physical
+        // admission uses a separate profile and cannot replay a virtual operation.
         let fingerprint = operation
             .map(|_| {
-                if virtual_digital {
-                    request_fingerprint(&json!({"profile": "3.0", "request": request}))
-                } else {
-                    request_fingerprint(request)
-                }
+                let profile = match mode {
+                    ExperimentMode::Virtual => "3.0",
+                    ExperimentMode::Physical => "physical-3.0",
+                };
+                request_fingerprint(&json!({"profile": profile, "request": request}))
             })
             .transpose()?;
         let guard = operation
@@ -95,11 +136,7 @@ impl ExperimentManager {
             .await
             .map_err(gateway)?;
         let caps_json = self.validate_capabilities(&caps)?;
-        if virtual_digital
-            && (caps.mode != "simulation"
-                || request.get("circuit_document_id").is_none()
-                || request.get("circuit_revision").is_none())
-        {
+        if caps.mode != mode.station_mode() || request.get("circuit_graph").is_some() {
             return Err(invalid());
         }
         let assignment = match request["assignment_id"].as_str() {
@@ -108,9 +145,7 @@ impl ExperimentManager {
         };
         let assignment_definition = assignment.as_ref().map(|snapshot| &snapshot.definition);
         if let Some(definition) = assignment_definition {
-            if definition["schema_version"] != "3.0"
-                || (caps.mode == "simulation" && !virtual_digital)
-            {
+            if definition["schema_version"] != "3.0" {
                 return Err(ApiError::new("UNSUPPORTED_DOCUMENT_VERSION", 422));
             }
             self.0
@@ -121,9 +156,6 @@ impl ExperimentManager {
         let (graph, reference) = if request.get("circuit_document_id").is_some()
             || request.get("circuit_revision").is_some()
         {
-            if request.get("circuit_graph").is_some() {
-                return Err(invalid());
-            }
             let id = request["circuit_document_id"]
                 .as_str()
                 .filter(|value| !value.is_empty())
@@ -137,41 +169,29 @@ impl ExperimentManager {
             let snapshot = self
                 .0
                 .projects
-                .get_circuit(
-                    owner,
-                    id,
-                    Some(revision),
-                    if virtual_digital {
-                        CircuitProfile::VirtualDigital
-                    } else {
-                        CircuitProfile::Placement
-                    },
-                )
+                .get_circuit(owner, id, Some(revision))
                 .await?;
-            if profile == CircuitProfile::Legacy && snapshot["graph_schema_version"] == "1.2" {
-                return Err(ApiError::new("UNSUPPORTED_DOCUMENT_VERSION", 422));
-            }
             (
                 snapshot["graph"].clone(),
                 Some(json!({"document_id":id, "revision":revision})),
             )
         } else {
-            (request["circuit_graph"].clone(), None)
+            (Value::Null, None)
         };
 
-        if caps.mode == "simulation" {
-            preview::validate_graph(
-                &self.0.registry,
-                &graph,
-                if virtual_digital {
-                    GraphVersion::V3
-                } else {
-                    GraphVersion::V2
-                },
-            )
-            .map_err(|error| ApiError::new(error.code, error.status))?;
-        } else if assignment_definition.is_none() {
-            return Err(ApiError::new("ASSIGNMENT_REQUIRED", 422));
+        match mode {
+            ExperimentMode::Virtual => {
+                if reference.is_none() {
+                    return Err(invalid());
+                }
+                preview::validate_graph(&self.0.registry, &graph)
+                    .map_err(|error| ApiError::new(error.code, error.status))?;
+            }
+            ExperimentMode::Physical => {
+                if assignment_definition.is_none() {
+                    return Err(ApiError::new("ASSIGNMENT_REQUIRED", 422));
+                }
+            }
         }
 
         let id = Uuid::new_v4().simple().to_string();
@@ -634,15 +654,10 @@ impl ExperimentManager {
             .payload
             .get("_document_reference")
             .and_then(Value::as_object);
-        let source = if reference.is_some() {
-            "SAVED_DOCUMENT"
-        } else if graph.is_object() {
-            "INLINE_GRAPH"
-        } else {
-            "ASSIGNMENT_CONTEXT"
-        };
+        let source = canonical_reference_source(&row.payload)
+            .ok_or_else(|| ApiError::new("NOT_FOUND", 404))?;
         let mut value = json!({
-            "schema_version":"1.0", "experiment_id":id, "snapshot_id":id, "source":source,
+            "schema_version":"3.0", "experiment_id":id, "snapshot_id":id, "source":source,
             "execution_mode":row.payload["mode"], "circuit_id":row.payload["circuit_id"],
             "graph_schema_version":graph["schema_version"], "assignment_id":row.payload["assignment_id"],
         });

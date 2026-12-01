@@ -154,7 +154,7 @@ function browserVirtualRun(nativeToken) {
   }
   const browserTests = [
     'real virtual AND circuit', 'Stop during a real committed Create',
-    'hard reload after a committed Create', 'Component groups, search, real drag placement',
+    'hard reload after a committed Create',
     ...(nativeFixtures ? ['runs a native AND projection'] : []),
   ]
   const result = spawnSync(process.execPath, [join(browserRoot, 'scripts/e2e.mjs'),

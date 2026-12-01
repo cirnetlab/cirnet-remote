@@ -725,12 +725,5 @@ impl AssignmentService {
             .map_err(internal)
     }
 
-    pub async fn legacy_assignment_definition(&self, id: &str) -> Result<Value, ApiError> {
-        self.db
-            .reads()
-            .legacy_assignment_value(id)
-            .await
-            .map_err(internal)?
-            .ok_or_else(|| ApiError::new("ASSIGNMENT_NOT_FOUND", 404))
-    }
+
 }

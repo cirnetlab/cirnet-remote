@@ -1,4 +1,5 @@
 //! JSON decoding at the legacy HTTP request boundary.
+#[cfg(test)]
 use std::fmt::Write;
 
 use cirnet_contracts_native::validation::{Registry, ValidationError, ValidationIssue};
@@ -144,7 +145,8 @@ fn replace_nonfinite(value: &mut Value) {
     }
 }
 
-pub(crate) fn python_bytes_repr(bytes: &[u8]) -> String {
+#[cfg(test)]
+fn python_bytes_repr(bytes: &[u8]) -> String {
     let quote = if bytes.contains(&b'\'') && !bytes.contains(&b'"') {
         b'"'
     } else {

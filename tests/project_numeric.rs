@@ -58,10 +58,10 @@ async fn check(backend: &str) {
             "INVALID_CONTRACT"
         );
     }
-    let graph =
-        json!({"schema_version":"1.0","circuit_id":"numeric","modules":[],"connections":[]});
+    let graph: Value =
+        serde_json::from_str(include_str!("fixtures/assignment-reference-v1.3.json")).unwrap();
     let d = service
-        .create_circuit(&ctx, id, &json!({"name":"Circuit","graph":graph}), false)
+        .create_circuit(&ctx, id, &json!({"name":"Circuit","graph":graph}))
         .await
         .unwrap();
     let saved = service
@@ -69,7 +69,6 @@ async fn check(backend: &str) {
             &ctx,
             d["document_id"].as_str().unwrap(),
             &json!({"base_revision":1.0,"name":"Float save","graph":graph}),
-            false,
         )
         .await
         .unwrap();

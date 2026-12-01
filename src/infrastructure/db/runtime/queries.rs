@@ -2,7 +2,6 @@
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
-use sqlx::types::Json;
 
 use super::{
     ExperimentRepository, ExperimentRow, LEASE_FIELDS, LeaseRow, MAX_REVISION, RuntimeError,
@@ -229,15 +228,7 @@ impl Db {
         Ok(allowed)
     }
 
-    pub(crate) async fn legacy_assignment_value(&self, id: &str) -> Result<Option<Value>, DbError> {
-        let row: Option<(Json<Value>,)> = read_rows!(
-            self,
-            fetch_optional,
-            "SELECT payload FROM lab_assignments WHERE assignment_id = $1",
-            id,
-        )?;
-        Ok(row.map(|(Json(value),)| value))
-    }
+
 }
 
 fn page_limit(limit: usize) -> Result<i64, RuntimeError> {

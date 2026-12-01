@@ -267,21 +267,9 @@ async fn last_control_disconnect_ignores_late_start_and_quarantines_failed_clean
     };
     let mut first = timeout(Duration::from_secs(5), connect()).await.unwrap();
     let mut last = timeout(Duration::from_secs(5), connect()).await.unwrap();
+    let payload = virtual_request(manager, context, false).await;
     let record = manager
-        .create(
-            context,
-            &json!({
-                "station_id":"virtual-station-01",
-                "circuit_graph":{
-                    "schema_version":"1.0","circuit_id":"late-start",
-                    "modules":[{"id":"X","type":"DIGITAL_SWITCH","properties":{"state":true}}],
-                    "connections":[],
-                },
-            }),
-            None,
-            None,
-            false,
-        )
+        .create(context, &payload, None, None, ExperimentMode::Virtual)
         .await
         .unwrap();
     let id = record["experiment_id"].as_str().unwrap();
@@ -413,21 +401,9 @@ async fn verify_safe_cancellation(expire_lease: bool) {
     manager.initialize().await.unwrap();
     let context = &lane.context;
     let owner = owner(context).unwrap();
+    let payload = virtual_request(manager, context, false).await;
     let record = manager
-        .create(
-            context,
-            &json!({
-                "station_id":"virtual-station-01",
-                "circuit_graph":{
-                    "schema_version":"1.0","circuit_id":"safe-cancel",
-                    "modules":[{"id":"X","type":"DIGITAL_SWITCH","properties":{"state":true}}],
-                    "connections":[],
-                },
-            }),
-            None,
-            None,
-            false,
-        )
+        .create(context, &payload, None, None, ExperimentMode::Virtual)
         .await
         .unwrap();
     let id = record["experiment_id"].as_str().unwrap();

@@ -5,6 +5,7 @@ mod instrument;
 mod lifecycle;
 pub mod operations;
 mod requests;
+pub use requests::ExperimentMode;
 mod scheduler;
 mod worker;
 

@@ -115,42 +115,48 @@ pub async fn dispatch(
     request_id: &str,
 ) -> Option<Result<Response, ApiError>> {
     let decoded = decode_path(uri.path());
-    let virtual_digital = decoded.starts_with("/api/v3/");
-    let (v2, route) = if let Some(route) = decoded.strip_prefix("/api/v3/") {
+    let (canonical_path, route) = if let Some(route) = decoded.strip_prefix("/api/v3/") {
         (true, route)
-    } else if let Some(route) = decoded.strip_prefix("/api/v2/") {
-        (true, route)
-    } else if let Some(route) = decoded.strip_prefix("/api/") {
-        (false, route)
     } else {
-        return None;
+        (false, decoded.strip_prefix("/api/")?)
     };
     let parts: Vec<_> = route.split('/').collect();
     let operation = match parts.as_slice() {
-        ["experiments"] if v2 && *method == Method::POST => "create",
-        ["experiments"] if !v2 && *method == Method::GET => "list",
-        ["experiments", "history"] if !v2 && *method == Method::GET => "history",
-        ["experiments", "active"] if !v2 && *method == Method::GET => "active",
-        ["experiments", _] if !v2 && *method == Method::GET => "get",
-        ["experiments", _, "results"] if !v2 && *method == Method::GET => "get",
-        ["experiments", _, "run"] if !v2 && *method == Method::POST => "run",
-        ["experiments", _, "stop"] if !v2 && *method == Method::POST => "stop",
-        ["experiments", _, "document-reference"]
-            if v2 && !virtual_digital && *method == Method::GET =>
-        {
+        ["experiments"] if canonical_path && *method == Method::POST => "create",
+        ["physical-experiments"] if canonical_path && *method == Method::POST => "create_physical",
+        ["experiments"] if !canonical_path && *method == Method::GET => "list",
+        ["experiments", "history"] if !canonical_path && *method == Method::GET => "history",
+        ["experiments", "active"] if !canonical_path && *method == Method::GET => "active",
+        ["experiments", _] if !canonical_path && *method == Method::GET => "get",
+        ["experiments", _, "results"] if !canonical_path && *method == Method::GET => "get",
+        ["experiments", _, "run"] if !canonical_path && *method == Method::POST => "run",
+        ["experiments", _, "stop"] if !canonical_path && *method == Method::POST => "stop",
+        ["experiments", _, "document-reference"] if canonical_path && *method == Method::GET => {
             "document"
         }
-        ["experiments", _, "instruments"] if !v2 && *method == Method::POST => "instrument",
-        ["experiments", _, "instruments", "access"] if !v2 && *method == Method::GET => "access",
-        ["experiments", _, "instruments", "generator"] if !v2 && *method == Method::POST => {
+        ["experiments", _, "instruments"] if !canonical_path && *method == Method::POST => {
+            "instrument"
+        }
+        ["experiments", _, "instruments", "access"]
+            if !canonical_path && *method == Method::GET =>
+        {
+            "access"
+        }
+        ["experiments", _, "instruments", "generator"]
+            if !canonical_path && *method == Method::POST =>
+        {
             "generator"
         }
-        ["experiments", _, "instruments", "commands", _] if !v2 && *method == Method::GET => {
+        ["experiments", _, "instruments", "commands", _]
+            if !canonical_path && *method == Method::GET =>
+        {
             "command"
         }
-        ["operations", _] if !v2 && *method == Method::GET => "operation",
-        ["captures", _, "payload"] if !v2 && *method == Method::GET => "capture",
-        ["captures", _, "payload"] if !v2 && *method == Method::DELETE => "delete_capture",
+        ["operations", _] if !canonical_path && *method == Method::GET => "operation",
+        ["captures", _, "payload"] if !canonical_path && *method == Method::GET => "capture",
+        ["captures", _, "payload"] if !canonical_path && *method == Method::DELETE => {
+            "delete_capture"
+        }
         _ => return None,
     };
     Some(
@@ -164,30 +170,18 @@ pub async fn dispatch(
                 .as_deref()
                 .ok_or_else(|| ApiError::new("UNAUTHENTICATED", 401))?;
             let value = match operation {
-                "create" => {
-                    let body = contract_body_profile(
-                        &state.registry,
-                        if virtual_digital {
-                            "VirtualExperimentCreate"
-                        } else {
-                            "ExperimentCreateV2"
-                        },
-                        "structural",
-                        body,
-                    )?;
+                "create" | "create_physical" => {
+                    use crate::experiments::ExperimentMode;
+                    let (contract, mode) = if operation == "create" {
+                        ("VirtualExperimentCreate", ExperimentMode::Virtual)
+                    } else {
+                        ("PhysicalExperimentCreate", ExperimentMode::Physical)
+                    };
+                    let body =
+                        contract_body_profile(&state.registry, contract, "structural", body)?;
                     let key = header(headers, "Idempotency-Key", false, false)?;
                     manager
-                        .create(
-                            context,
-                            &body,
-                            key,
-                            Some(request_id),
-                            if virtual_digital {
-                                crate::projects::CircuitProfile::VirtualDigital
-                            } else {
-                                crate::projects::CircuitProfile::Placement
-                            },
-                        )
+                        .create(context, &body, key, Some(request_id), mode)
                         .await?
                 }
                 "list" => manager.list(owner).await?,
@@ -215,14 +209,7 @@ pub async fn dispatch(
                     mark_stop_phase(phases.as_ref(), Phase::ResponseConstructed);
                     return Ok(response);
                 }
-                "document" => {
-                    let mut value = manager.document_reference(owner, parts[1]).await?;
-                    if value["graph_schema_version"] == "1.3" {
-                        return Err(ApiError::new("NOT_FOUND", 404));
-                    }
-                    value["schema_version"] = json!("2.0");
-                    value
-                }
+                "document" => manager.document_reference(owner, parts[1]).await?,
                 "access" => {
                     manager
                         .instrument_access(
@@ -301,7 +288,7 @@ pub async fn dispatch(
                 _ => unreachable!(),
             };
             Ok((
-                if operation == "create" {
+                if matches!(operation, "create" | "create_physical") {
                     StatusCode::CREATED
                 } else {
                     StatusCode::OK

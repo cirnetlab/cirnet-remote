@@ -32,6 +32,7 @@ impl ExperimentManager {
                 }
                 return Ok(self.project(&row, state.queue_position(&row.payload)).await);
             }
+            super::requests::require_canonical_reference(&row.payload)?;
             let admitted = Instant::now();
             state
                 .rate

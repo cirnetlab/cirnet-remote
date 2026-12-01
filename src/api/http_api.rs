@@ -5,7 +5,7 @@ use crate::{
     error::ApiError,
     hardware::HardwareClient,
     http_auth::{self, MutationAdmission, SessionRevoker},
-    preview::{self, GraphVersion},
+    preview,
 };
 use axum::{
     Router,
@@ -71,16 +71,10 @@ pub const IMPLEMENTED_OPERATIONS: &[&str] = &[
     "getHealth",
     "listProjects",
     "getProject",
-    "validateCircuitV2",
-    "previewCircuitV2",
     "createProject",
     "updateProject",
     "deleteProject",
     "deleteCircuit",
-    "listCircuitsV2",
-    "createCircuitV2",
-    "getCircuitV2",
-    "saveCircuitV2",
     "getSession",
     "login",
     "logout",
@@ -99,8 +93,6 @@ pub const IMPLEMENTED_OPERATIONS: &[&str] = &[
     "getExperimentInstrumentAccess",
     "configureExperimentGenerator",
     "getExperimentInstrumentCommand",
-    "createExperimentV2",
-    "getExperimentDocumentReferenceV2",
     "getOperation",
     "getCapturePayload",
     "deleteCapturePayload",
@@ -457,25 +449,23 @@ async fn dispatch(
     }
     if method == Method::POST {
         let operation = match path {
-            "/api/v2/circuits/validate" => Some((GraphVersion::V2, false)),
-            "/api/v3/circuits/validate" => Some((GraphVersion::V3, false)),
-            "/api/v2/circuits/physical-preview" => Some((GraphVersion::V2, true)),
-            "/api/v3/circuits/physical-preview" => Some((GraphVersion::V3, true)),
+            "/api/v3/circuits/validate" => Some(false),
+            "/api/v3/circuits/physical-preview" => Some(true),
             _ => None,
         };
-        if let Some((version, physical)) = operation {
+        if let Some(physical) = operation {
             let graph = if body.is_empty() {
                 Value::Null
             } else if crate::http_body::is_json_media_type(headers.get(http::header::CONTENT_TYPE))
             {
                 crate::http_body::decode(body, "structural")?
             } else {
-                return Err(preview::raw_graph_error(&state.registry, body, version));
+                return Err(preview::raw_graph_error());
             };
             let result = if physical {
-                preview::physical_preview(&state.registry, &state.hardware, &graph, version).await?
+                preview::physical_preview(&state.registry, &state.hardware, &graph).await?
             } else {
-                preview::validate_graph(&state.registry, &graph, version)?
+                preview::validate_graph(&state.registry, &graph)?
             };
             return Ok(axum::Json(result).into_response());
         }
@@ -633,10 +623,7 @@ async fn handle(State(state): State<Arc<AppState>>, mut request: Request) -> Res
                 Boundary::Matched { body_profile } => {
                     let any_graph = matches!(
                         path.as_str(),
-                        "/api/v2/circuits/validate"
-                            | "/api/v2/circuits/physical-preview"
-                            | "/api/v3/circuits/validate"
-                            | "/api/v3/circuits/physical-preview"
+                        "/api/v3/circuits/validate" | "/api/v3/circuits/physical-preview"
                     );
                     if !any_graph
                         && !body.is_empty()

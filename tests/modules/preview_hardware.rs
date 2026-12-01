@@ -65,9 +65,17 @@ fn checked_artifact(name: &str, expected: &str) -> PathBuf {
 async fn verify_native_station(hardware: PathBuf) {
     let contracts = PathBuf::from(std::env::var_os("CIRNET_CONTRACTS_ROOT").unwrap());
     let registry = cirnet_contracts_native::validation::Registry::load(&contracts).unwrap();
+    let native_bindings =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-model-bindings.json");
+    let native_bindings_sha256 = format!(
+        "{:x}",
+        Sha256::digest(std::fs::read(&native_bindings).unwrap())
+    );
     let mut child = tokio::process::Command::new(hardware)
         .args(["--listen", "127.0.0.1:0", "--exit-on-stdin-eof"])
         .env("CIRNET_SIMULATION_WORKERS", "1")
+        .env("CIRNET_SIM_NATIVE_BINDINGS", native_bindings)
+        .env("CIRNET_SIM_NATIVE_BINDINGS_SHA256", native_bindings_sha256)
         .env("CIRNET_HARDWARE_START_RENDEZVOUS", "0")
         .env_remove("CIRNET_HARDWARE_DRIVER")
         .stdin(Stdio::piped())
@@ -86,33 +94,13 @@ async fn verify_native_station(hardware: PathBuf) {
     let physical = client.capabilities("physical-station-01").await.unwrap();
     assert_eq!(physical.hardware_rpc_version, "2.0");
     assert_eq!(physical.physical_execution_slots, 0);
-    let graph = json!({
-        "schema_version":"1.1", "circuit_id":"powered-preview",
-        "modules":[{"id":"PS","type":"DC_SUPPLY"},{"id":"U","type":"SN74HC08N"}],
-        "connections":[{"source":"PS.PLUS","destination":"U.14"},{"source":"PS.MINUS","destination":"U.7"},
-                       {"source":"PS.PLUS","destination":"U.1"},{"source":"PS.PLUS","destination":"U.2"}],
-    });
-    let first = crate::preview::physical_preview(
-        &registry,
-        &client,
-        &graph,
-        crate::preview::GraphVersion::V1,
-    )
-    .await
-    .unwrap();
-    let second = crate::preview::physical_preview(
-        &registry,
-        &client,
-        &graph,
-        crate::preview::GraphVersion::V2,
-    )
-    .await
-    .unwrap();
-    assert_eq!(first, second);
-    assert_eq!(first["device_states"]["U"]["state"], "POWERED");
-    assert_eq!(first["pin_values"]["U.3"], 1);
-    assert_eq!(first["pin_values"]["U.6"], "X");
-    assert_eq!(first["provenance"], "simulation_preview");
+    let graph: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/native-switch-v1.3.json")).unwrap();
+    let preview = crate::preview::physical_preview(&registry, &client, &graph)
+        .await
+        .unwrap();
+    assert_eq!(preview["pin_values"]["L.sense"], 1);
+    assert_eq!(preview["provenance"], "simulation_preview");
     let unavailable = client
         .call(HardwareCall::StopExecution(pb::Target {
             station_id: "physical-station-01".into(),
@@ -410,11 +398,8 @@ async fn assert_virtual_run_and_stop(client: &HardwareClient) {
         station_id: "virtual-station-01".into(),
         experiment_id: "remote-rust-preview-audit".into(),
     };
-    let graph = json!({
-        "schema_version":"1.0", "circuit_id":"native-rpc-led",
-        "modules":[{"id":"X","type":"DIGITAL_SWITCH","properties":{"state":true}},{"id":"L","type":"LED"}],
-        "connections":[{"source":"X.OUT","destination":"L.IN"}],
-    });
+    let graph: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/native-switch-v1.3.json")).unwrap();
     let capture = pb::CaptureConfiguration {
         signals: vec!["output".into()],
         duration_ns: 20,
@@ -430,7 +415,7 @@ async fn assert_virtual_run_and_stop(client: &HardwareClient) {
         }),
         endpoint_bindings: vec![pb::EndpointBinding {
             endpoint_id: "output".into(),
-            node_id: "L.IN".into(),
+            node_id: "L.sense".into(),
             role: "LOGIC_ANALYZER".into(),
         }],
         instrument_allocations: vec![pb::InstrumentAllocation {

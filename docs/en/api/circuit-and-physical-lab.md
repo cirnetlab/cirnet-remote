@@ -4,29 +4,15 @@
 
 ## CircuitGraph and placement
 
-`CircuitGraph` is the logical `DesignGraph`. The selected Contracts `0.1.2` carries separate schemas for `schema_version` 1.0, 1.1 and additive 1.2. Legacy circuit validation accepts 1.0 and 1.1. `POST /api/v2/circuits/validate` and `POST /api/v2/circuits/physical-preview` accept 1.0, 1.1 and 1.2. Physical preview is simulation with `provenance: simulation_preview`. It covers educational DC and digital models within their execution envelope. [Circuit schemas](https://github.com/cirnetlab/cirnet-contracts/tree/524cc7a5e2e65f39077feefe70c7fb2ae3a773d6/contracts/circuit-schema) · [Versioned route registrations](https://github.com/cirnetlab/cirnet-remote/blob/df11ba3f53e33bf119217c396343b0bae1149faa/migration/python-reference/services/api/app/api/placement.py)
+CircuitGraph 1.3 is the exchange model for committed native schematic and assembly revisions, including exact library dependencies. Its provenance identifies the manifest and resources used for the projection. Project authoring, library selection and undo use native documents. Remote stores circuit projections as immutable revisions.
 
-When the selected Contracts artifact includes the reviewed canonical preview
-handoff, `POST /api/v3/circuits/physical-preview` accepts CircuitGraph 1.3 and
-returns the same `PhysicalPreviewResult`. It requires the existing session,
-trusted origin and CSRF checks. Hardware resolves explicit board nodes,
-component attachments and station-selected models. The response describes a
-C++ simulation. Physical acquisition and energization retain their
-independent authorization and safety gates.
+`POST /api/v3/circuits/validate` and `POST /api/v3/circuits/physical-preview` accept CircuitGraph 1.3. Requests require a valid session, trusted origin and CSRF protection where applicable. Physical preview returns `PhysicalPreviewResult` with `provenance: simulation_preview`. Hardware resolves explicit board nodes, attachments and station-selected models. Physical acquisition and energization have their own authorization and safety gates. [HTTP profiles](../operations/http-profiles.md) · [CircuitGraph 1.3 schema](https://github.com/cirnetlab/cirnet-contracts/blob/phase-03-review/contracts/circuit/circuit-v1.3.schema.json)
 
-| Graph version | Placement and persistence |
-| --- | --- |
-| 1.0 | Logical source and destination endpoint strings with their original interpretation |
-| 1.1 | Board-local rigid mount pose, versioned parts/packages and validated pin-contact bonds. Earlier documents keep their original interpretation. |
-| 1.2 | `FlexibleMountV1` adds one authoritative board-local 3D body pose, versioned mechanical profiles, two stable pin/contact bindings and bounded lead controls. Mounted modules store a single pose and persist only design data. |
-
-New automatic placement uses `FlexibleMountV2` with `version: 2`, `geometryRevision: 2` and an explicit routing template. Saved V1 poses and manual bend controls remain authoritative for those mounts. A free physical module may pin a `physicalDescriptor`. Readers resolve exact historical part and package revisions. Ordinary read/save preserves geometry, while explicit rebuild or migration can adopt another validated representation. These are implemented authoring and persistence behaviors. [Component placement](../architecture/component-placement.md) · [Selected flexible mounting specification](https://github.com/cirnetlab/cirnet-contracts/blob/524cc7a5e2e65f39077feefe70c7fb2ae3a773d6/contracts/design-models/flexible-placement.md)
-
-Named source/destination ports and declared contact bonds define connectivity. Keep the canonical direction, width, duplicate and extra-driver checks for authoring. The memory schema remains `1.0` in its own domain. Visual supply and instrument controls require a separate electrical source or measurement path. [Dated power supply verification](https://github.com/cirnetlab/cirnet-remote/blob/df11ba3f53e33bf119217c396343b0bae1149faa/docs/vi/history/power-supply-controls.md)
+Native schematics carry logical terminals and nets. Native assemblies carry exact package references, board contacts, explicit jumpers and physical links. The independent MemoryImage format remains version 1.0.
 
 ## Observations, assignments and execution
 
-`DetectedTopologyGraph` is a separate versioned observation contract. It preserves wrong, missing, unexpected, opaque and ambiguous student wiring. Physical contact, electrical node, routing resource and FPGA channel are separate identities. `AssignmentDefinition` holds `LabEndpoint` bindings, optional reference topology and design, profiles, expected behavior and assessment policy. Assessment uses topology and functional evidence under the stated policy, independently of instructor placement coordinates.
+`DetectedTopologyGraph` is a separate versioned observation contract. It preserves wrong, missing, unexpected, opaque and ambiguous student wiring. Physical contact, electrical node, routing resource and FPGA channel are separate identities. `AssignmentDefinitionV3` holds `LabEndpoint` bindings, optional reference topology and design, profiles, expected behavior and assessment policy. Assessment uses topology and functional evidence under the stated policy, independently of instructor placement coordinates.
 
 Observed components may provide `pins: ObservedPinBinding[]`, with pin/node identity and optional confidence, inferred role and observations. Missing evidence remains unknown, and opaque identity remains `UNKNOWN`. Python and browser validation reject duplicate pins and connections and references to absent nodes. The existing `CircuitGraph` validator checks the reference `DesignGraph`.
 
@@ -37,7 +23,7 @@ Observed components may provide `pins: ObservedPinBinding[]`, with pin/node iden
 | `design_port` | Virtual execution port |
 | Legacy `node_id` | Deprecated fixed-position spelling |
 
-User-facing instrument channels, including Logic Analyzer, start at **1**. Drivers translate their internal indexing. `TopologyResolutionResult` records `RESOLVED`, `PARTIAL`, `AMBIGUOUS` or `UNRESOLVED` and actual observed endpoint nodes independently of grading. Structured evidence preserves safety faults, component/net/pin diagnostics and expected/observed functional checkpoints. Existing Lab 1.0 contracts are frozen. `AssignmentDefinitionV2` carries Graph 1.2 references through versioned authoring and student/instructor views. Hardware RPC and the remaining Lab versions have their own domains.
+User-facing instrument channels, including Logic Analyzer, start at **1**. Drivers translate their internal indexing. `TopologyResolutionResult` records `RESOLVED`, `PARTIAL`, `AMBIGUOUS` or `UNRESOLVED` and actual observed endpoint nodes independently of grading. Structured evidence preserves safety faults, component/net/pin diagnostics and expected/observed functional checkpoints. Existing Lab 1.0 contracts are frozen. `AssignmentDefinitionV3` carries CircuitGraph 1.3 references through versioned authoring and student/instructor views. Hardware RPC and the remaining Lab versions have their own domains.
 
 ```text
 DetectedTopologyGraph -> TopologyResolver

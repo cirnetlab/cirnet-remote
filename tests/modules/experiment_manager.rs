@@ -14,6 +14,37 @@ use tokio::{
 };
 use uuid::Uuid;
 
+async fn virtual_request(
+    manager: &ExperimentManager,
+    context: &SessionContext,
+    capture: bool,
+) -> Value {
+    let graph: Value =
+        serde_json::from_str(include_str!("../fixtures/native-switch-v1.3.json")).unwrap();
+    let project = manager
+        .0
+        .projects
+        .create_project(context, &json!({"name":"Native switch test"}))
+        .await
+        .unwrap();
+    let circuit = manager
+        .0
+        .projects
+        .create_circuit(
+            context,
+            project["project_id"].as_str().unwrap(),
+            &json!({"name":"Native switch and indicator","graph": graph}),
+        )
+        .await
+        .unwrap();
+    let mut request = json!({"station_id":"virtual-station-01",
+        "circuit_document_id":circuit["document_id"],"circuit_revision":circuit["revision"]});
+    if capture {
+        request["capture_config"] = json!({"signals":["L.sense"],"duration_ns":20});
+    }
+    request
+}
+
 struct Lane {
     manager: ExperimentManager,
     context: SessionContext,
@@ -62,9 +93,17 @@ impl Lane {
             .unwrap(),
         );
 
+        let native_bindings = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/native-model-bindings.json");
+        let native_bindings_sha256 = format!(
+            "{:x}",
+            Sha256::digest(std::fs::read(&native_bindings).unwrap())
+        );
         let mut child = tokio::process::Command::new(hardware)
             .args(["--listen", "127.0.0.1:0", "--exit-on-stdin-eof"])
             .env("CIRNET_SIMULATION_WORKERS", "1")
+            .env("CIRNET_SIM_NATIVE_BINDINGS", native_bindings)
+            .env("CIRNET_SIM_NATIVE_BINDINGS_SHA256", native_bindings_sha256)
             .env("CIRNET_HARDWARE_START_RENDEZVOUS", "0")
             .current_dir(&directory)
             .stdin(Stdio::piped())
@@ -161,24 +200,28 @@ async fn candidate_native_manager_run_capture_idempotency_and_safe_release() {
     manager.initialize().await.unwrap();
     let context = &lane.context;
     let owner = owner(context).unwrap();
-    let payload = json!({
-        "station_id":"virtual-station-01",
-        "circuit_graph":{
-            "schema_version":"1.0", "circuit_id":"runtime-pair",
-            "modules":[{"id":"X","type":"DIGITAL_SWITCH","properties":{"state":true}},{"id":"L","type":"LED"}],
-            "connections":[{"source":"X.OUT","destination":"L.IN"}],
-        },
-        "capture_config":{"signals":["L.IN"],"duration_ns":20},
-    });
+    let payload = virtual_request(manager, context, true).await;
     let first = manager
-        .create(context, &payload, Some("create"), Some("stage4"), false)
+        .create(
+            context,
+            &payload,
+            Some("create"),
+            Some("stage4"),
+            ExperimentMode::Virtual,
+        )
         .await
         .unwrap();
     assert_eq!(first["state"], "CREATED");
     let id = first["experiment_id"].as_str().unwrap();
     assert_eq!(
         manager
-            .create(context, &payload, Some("create"), Some("retry"), false)
+            .create(
+                context,
+                &payload,
+                Some("create"),
+                Some("retry"),
+                ExperimentMode::Virtual
+            )
             .await
             .unwrap(),
         first
@@ -187,7 +230,13 @@ async fn candidate_native_manager_run_capture_idempotency_and_safe_release() {
     different["capture_config"]["duration_ns"] = json!(30);
     assert_eq!(
         manager
-            .create(context, &different, Some("create"), None, false)
+            .create(
+                context,
+                &different,
+                Some("create"),
+                None,
+                ExperimentMode::Virtual
+            )
             .await
             .unwrap_err()
             .code,
@@ -238,7 +287,7 @@ async fn candidate_native_manager_run_capture_idempotency_and_safe_release() {
     )
     .unwrap();
     let expected = encode_digital(
-        &json!([{"signal":"L.IN","time_ns":0,"value":1}]),
+        &json!([{"signal":"L.sense","time_ns":0,"value":1}]),
         &json!(20),
     )
     .unwrap();
@@ -364,7 +413,7 @@ async fn real_restart_retains_legacy_physical_lease_without_safe_ack() {
     legacy["state"] = json!("CREATED");
     legacy["state_history"] = json!(["CREATED"]);
     legacy["revision"] = json!(0);
-    legacy["capture"] = json!({"available":true,"duration_ns":20,"samples":[{"signal":"L.IN","time_ns":0,"value":1}]});
+    legacy["capture"] = json!({"available":true,"duration_ns":20,"samples":[{"signal":"L.sense","time_ns":0,"value":1}]});
     let mut tx = repo.begin().await.unwrap();
     repo.create_in(
         &mut tx,
@@ -403,16 +452,9 @@ async fn revoked_same_owner_session_cannot_stop_an_experiment() {
     manager.initialize().await.unwrap();
     let context = &lane.context;
     let owner = owner(context).unwrap();
-    let payload = json!({
-        "station_id":"virtual-station-01",
-        "circuit_graph":{
-            "schema_version":"1.0", "circuit_id":"stale-stop",
-            "modules":[{"id":"X","type":"DIGITAL_SWITCH","properties":{"state":true}}],
-            "connections":[],
-        },
-    });
+    let payload = virtual_request(manager, context, false).await;
     let record = manager
-        .create(context, &payload, None, None, false)
+        .create(context, &payload, None, None, ExperimentMode::Virtual)
         .await
         .unwrap();
     let id = record["experiment_id"].as_str().unwrap();
@@ -509,22 +551,15 @@ async fn failed_cleanup_commit_blocks_another_slot_on_the_station() {
     .await
     .unwrap()
     .unwrap();
-    let payload = json!({
-        "station_id":"virtual-station-01",
-        "circuit_graph":{
-            "schema_version":"1.0","circuit_id":"failed-cleanup-persistence",
-            "modules":[{"id":"X","type":"DIGITAL_SWITCH","properties":{"state":true}},{"id":"L","type":"LED"}],
-            "connections":[{"source":"X.OUT","destination":"L.IN"}],
-        },
-        "capture_config":{"signals":["L.IN"],"duration_ns":20},
-    });
+    let payload = virtual_request(manager, &lane.context, true).await;
     let first = manager
-        .create(&lane.context, &payload, None, None, false)
+        .create(&lane.context, &payload, None, None, ExperimentMode::Virtual)
         .await
         .unwrap();
     let first = first["experiment_id"].as_str().unwrap();
+    let second_payload = virtual_request(manager, &bob, true).await;
     let second = manager
-        .create(&bob, &payload, None, None, false)
+        .create(&bob, &second_payload, None, None, ExperimentMode::Virtual)
         .await
         .unwrap();
     let second = second["experiment_id"].as_str().unwrap();
@@ -665,15 +700,11 @@ async fn capture_after_authority_loss(recovery: Option<RecoveryResult>) {
         .events
         .subscribe(owner, &context.session_id)
         .unwrap();
-    let created = manager.create(context, &json!({
-        "station_id":"virtual-station-01",
-        "circuit_graph":{
-            "schema_version":"1.0","circuit_id":"guard-loss-capture",
-            "modules":[{"id":"X","type":"DIGITAL_SWITCH","properties":{"state":true}},{"id":"L","type":"LED"}],
-            "connections":[{"source":"X.OUT","destination":"L.IN"}],
-        },
-        "capture_config":{"signals":["L.IN"],"duration_ns":20},
-    }), None, None, false).await.unwrap();
+    let payload = virtual_request(manager, context, true).await;
+    let created = manager
+        .create(context, &payload, None, None, ExperimentMode::Virtual)
+        .await
+        .unwrap();
     let id = created["experiment_id"].as_str().unwrap();
     manager
         .run(context, id, None, Some("capture-guard"), None)

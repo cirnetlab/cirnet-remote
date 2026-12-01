@@ -105,66 +105,22 @@ fn openapi_export_matches_current_route_inventory() {
             .unwrap();
     let old = inventory(&baseline);
     let current = inventory(&document);
-    let expected_removed: BTreeSet<_> = [
-        "validateCircuit",
-        "previewCircuit",
-        "listCircuits",
-        "createCircuit",
-        "getCircuit",
-        "saveCircuit",
-        "listAssignments",
-        "createAssignment",
-        "getAssignment",
-        "publishAssignment",
-        "listAssignmentDocuments",
-        "createAssignmentDocument",
-        "getAssignmentDocument",
-        "saveAssignmentDocument",
-        "publishAssignmentDocument",
-        "listAssignmentsV2",
-        "getAssignmentV2",
-        "listAssignmentDocumentsV2",
-        "createAssignmentDocumentV2",
-        "getAssignmentDocumentV2",
-        "saveAssignmentDocumentV2",
-        "publishAssignmentDocumentV2",
-        "createExperiment",
-        "getExperimentDocumentReference",
-    ]
-    .into_iter()
-    .collect();
     let routes = Routes::from_bytes(&exported.stdout).unwrap();
-    let removed: BTreeSet<_> = old
-        .keys()
-        .filter(|id| !current.contains_key(*id))
-        .copied()
-        .collect();
-    assert_eq!(removed, expected_removed);
-    for id in removed {
-        let (path, method) = old[id];
-        let path = path
-            .split('/')
-            .map(|part| {
-                if part.starts_with('{') {
-                    "fixture"
-                } else {
-                    part
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("/");
-        assert!(
-            matches!(
-                routes.resolve(&path, &method.to_uppercase()),
-                Boundary::NotFound | Boundary::MethodNotAllowed
-            ),
-            "{id}"
-        );
+    for (path, method) in [
+        ("/api/v2/circuits/validate", "POST"),
+        ("/api/v2/circuits/physical-preview", "POST"),
+        ("/api/v2/circuits/fixture", "GET"),
+        ("/api/v2/circuits/fixture", "PUT"),
+        ("/api/v2/projects/fixture/circuits", "GET"),
+        ("/api/v2/projects/fixture/circuits", "POST"),
+        ("/api/v2/experiments", "POST"),
+        ("/api/v2/experiments/fixture/document-reference", "GET"),
+        ("/api/v2/assignment-documents", "POST"),
+        ("/api/experiments", "POST"),
+    ] {
+        assert!(matches!(routes.resolve(path, method), Boundary::NotFound | Boundary::MethodNotAllowed), "{method} {path}");
     }
     let mut expected = old.clone();
-    for id in expected_removed {
-        expected.remove(id);
-    }
     let selected_overlays = [
         "virtual-digital.openapi.json",
         "canonical-physical-preview.openapi.json",

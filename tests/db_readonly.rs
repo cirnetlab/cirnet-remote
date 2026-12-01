@@ -115,18 +115,9 @@ async fn check_legacy_rows(db: &Db) {
     assert!(db.project_by_id("missing").await.unwrap().is_none());
 
     let page = db.list_circuits(OWNER, "project-a", 0, 10).await.unwrap();
-    assert_eq!(page.len(), 1);
-    assert_eq!(page[0].document_id, "circuit-a");
-    assert_eq!(page[0].project_id, "project-a");
-    assert_eq!(page[0].owner_id, OWNER);
-    assert_eq!(page[0].graph_schema_version, "1.1");
-    assert_eq!(page[0].revision, LARGEST_JS_INTEGER);
-    assert!(
-        db.list_circuits(OWNER, "project-a", page[0].sequence, 10)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    // Archived circuit revisions remain inspectable for offline validation;
+    // they no longer appear in the current product's owner-scoped listings.
+    assert!(page.is_empty());
     assert!(
         db.list_circuits(OTHER, "project-a", 0, 10)
             .await

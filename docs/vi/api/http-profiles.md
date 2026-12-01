@@ -5,7 +5,7 @@
 | Hồ sơ | Hợp đồng và client được hỗ trợ |
 | --- | --- |
 | Hệ thống 0.1.4 đã phát hành, Python API 0.1.2 | Handoff bất biến của Contracts 0.1.2 mô tả 63 operation. Python API đã phát hành phục vụ các route chưa có tiền tố V2 bên dưới và các bản V2 tương ứng nếu có. Ghép với Interface 0.1.4 đã phát hành. |
-| Ứng viên Windows native, Remote 0.2.4 | Từ handoff đã kiểm tra digest, runtime chiếu 46 operation vào `/openapi.json`. Ghép với Interface và SDK sinh từ đúng bản chiếu đó. Sau bước kiểm quyền, method đã ngừng trả 404 hoặc 405. |
+| Mã nguồn CIRNET Remote Phase 03 | `/openapi.json` liệt kê các thao tác đang hoạt động. Dùng Interface với SDK sinh từ đúng bản xuất đó. Sau bước kiểm quyền, method đã ngừng trả 404 hoặc 405. |
 
 [Commit chuyển đổi](https://github.com/cirnetlab/cirnet-remote/commit/06d205755acd956d42bdbab27efabadd51a37a9f)
 và [mục Unreleased](../../changelogs/README.md) ghi nhận
@@ -15,23 +15,24 @@ tương thích và khôi phục. Nâng cấp client trước khi chuyển cặp 
 
 ## Hồ sơ ứng viên Virtual Digital
 
-Ứng viên có fragment Virtual Digital đã xác minh từ Contracts sẽ xuất thêm sáu thao tác. Ghép client Interface với SDK sinh từ đúng bản `/openapi.json` đó.
+Mã nguồn Phase 03 tiếp nhận CircuitGraph 1.3 và Assignment 3.0 qua các tuyến canonical.
 
 | Thao tác | Route |
 | --- | --- |
 | Xác thực bản chiếu CircuitGraph 1.3 | POST `/api/v3/circuits/validate` |
+| Xem trước bố trí vật lý canonical bằng mô phỏng | POST `/api/v3/circuits/physical-preview` |
 | Liệt kê hoặc tạo bản ghi mạch trong dự án thuộc quyền sở hữu | GET hoặc POST `/api/v3/projects/{project_id}/circuits` |
 | Đọc hoặc lưu bản ghi mạch | GET hoặc PUT `/api/v3/circuits/{document_id}` |
 | Tạo thí nghiệm mô phỏng từ revision mạch đã lưu | POST `/api/v3/experiments` |
+| Tiếp nhận thí nghiệm vật lý cho một bài tập và trạm | POST `/api/v3/physical-experiments` |
+| Đọc tham chiếu mạch hoặc bài tập bất biến của thí nghiệm | GET `/api/v3/experiments/{experiment_id}/document-reference` |
+| Đọc hoặc soạn Assignment 3.0 | `/api/v3/assignments` và `/api/v3/assignment-documents` |
 
 Lệnh lưu dùng revision của Remote để kiểm soát ghi đồng thời. Dữ liệu nguồn gốc trong CircuitGraph giữ định danh dự án native và tài nguyên. Khi tạo thí nghiệm, Remote sao chép revision được chọn vào bản chụp thí nghiệm. Dùng các thao tác hiện có để Run, Stop, đọc kết quả và tải NCAP. Chọn trạm công bố khả năng Virtual Digital và cấu hình ánh xạ model native chính xác trước khi chạy.
 
-Dùng v2 cho tài liệu CircuitGraph 1.0–1.2, xem trước bố trí vật lý và bài tập.
+## Chuyển đổi trước Phase 03
 
-## Operation đã ngừng hỗ trợ
-
-Method và path lấy từ handoff đóng băng. Mã thành công của từng thao tác
-thay thế giữ nguyên. Hậu tố `V2` trong operation ID xác định hợp đồng đó.
+Bảng ghi lại lần chuyển đổi từ handoff Python đã đóng băng sang hồ sơ V2. Mã nguồn Remote hiện tại đã gỡ các thao tác V2 mang đồ thị này.
 
 | Operation và route Python | Thay thế trên native | Thay đổi request hoặc response |
 | --- | --- | --- |

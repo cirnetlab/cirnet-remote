@@ -1,0 +1,161 @@
+{
+  "schema_version": "1.3",
+  "circuit_id": "schematic",
+  "provenance": {
+    "kind": "native",
+    "project_id": "native-switch",
+    "manifest_sha256": "1da0e7b802211640db00c8a56179fe1835fee222e1ef18656e3631836f584ae0",
+    "schematic_id": "schematic",
+    "resources": [
+      {
+        "id": "lab-library",
+        "kind": "library",
+        "sha256": "dc450adc0f268eb54b3f2f8020a5f9c14d600aa1b666a8e61df202dd12bc65a5",
+        "schema_version": "cirnet-library-1.1"
+      },
+      {
+        "id": "schematic",
+        "kind": "schematic",
+        "sha256": "9f50c2c79a0e0455e29ec2c8aed75a0de1e81d0542d8ae0446227a03e38276f8",
+        "schema_version": "cirnet-schematic-1.1"
+      }
+    ]
+  },
+  "instances": [
+    {
+      "id": "SW1",
+      "component": {
+        "library": {
+          "id": "lab-library",
+          "version": "r1",
+          "sha256": "dc450adc0f268eb54b3f2f8020a5f9c14d600aa1b666a8e61df202dd12bc65a5"
+        },
+        "component_id": "source",
+        "revision": "r1",
+        "variant": "logical"
+      },
+      "ports": [
+        {
+          "id": "q",
+          "direction": "output",
+          "domain": "digital",
+          "width": 1
+        }
+      ],
+      "placements": [
+        {
+          "id": "placement",
+          "sheet": "main",
+          "symbol": "source",
+          "unit": "main",
+          "position_nm": [
+            "0",
+            "0"
+          ],
+          "orientation": "0"
+        }
+      ],
+      "parameters": [],
+      "properties_json": "{\"extensions\":null,\"placement_extensions\":{},\"reference\":\"SW1\"}"
+    },
+    {
+      "id": "L",
+      "component": {
+        "library": {
+          "id": "lab-library",
+          "version": "r1",
+          "sha256": "dc450adc0f268eb54b3f2f8020a5f9c14d600aa1b666a8e61df202dd12bc65a5"
+        },
+        "component_id": "indicator",
+        "revision": "r1",
+        "variant": "logical"
+      },
+      "ports": [
+        {
+          "id": "sense",
+          "direction": "input",
+          "domain": "digital",
+          "width": 1
+        }
+      ],
+      "placements": [
+        {
+          "id": "placement",
+          "sheet": "main",
+          "symbol": "indicator",
+          "unit": "main",
+          "position_nm": [
+            "3000",
+            "0"
+          ],
+          "orientation": "0"
+        }
+      ],
+      "parameters": [],
+      "properties_json": "{\"extensions\":null,\"placement_extensions\":{},\"reference\":\"L\"}"
+    }
+  ],
+  "nets": [
+    {
+      "id": "light",
+      "terminals": [
+        {
+          "instance": "L",
+          "port": "sense"
+        },
+        {
+          "instance": "SW1",
+          "port": "q"
+        }
+      ],
+      "domain": "digital",
+      "points": [
+        "SW1-q",
+        "L-sense"
+      ]
+    }
+  ],
+  "sheets": [
+    {
+      "id": "main",
+      "name": "Native switch and indicator"
+    }
+  ],
+  "connection_points": [
+    {
+      "id": "SW1-q",
+      "sheet": "main",
+      "position_nm": [
+        "0",
+        "0"
+      ],
+      "kind": "pin",
+      "terminal": {
+        "instance": "SW1",
+        "port": "q"
+      }
+    },
+    {
+      "id": "L-sense",
+      "sheet": "main",
+      "position_nm": [
+        "0",
+        "0"
+      ],
+      "kind": "pin",
+      "terminal": {
+        "instance": "L",
+        "port": "sense"
+      }
+    }
+  ],
+  "controls": [
+    {
+      "instance": "SW1",
+      "id": "state",
+      "value": "1"
+    }
+  ],
+  "presentation_json": "{\"annotation_styles\":null,\"annotations\":null,\"description\":null,\"labels\":null,\"pin_placements\":{\"L-sense\":{\"placement\":\"placement\",\"symbol_pin\":\"sense\"},\"SW1-q\":{\"placement\":\"placement\",\"symbol_pin\":\"q\"}},\"sheet_ports\":null,\"wires\":[]}",
+  "extensions_json": "{\"buses\":{},\"envelopes\":{},\"nets\":{},\"schematic\":null,\"sheets\":{}}"
+}

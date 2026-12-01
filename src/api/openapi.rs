@@ -2,11 +2,9 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, path::Path};
-pub const SHA256: &str = "dc39c874386eba2b58f8b5c631cbee0d63ded86cf287aea63f54e4a237ff8f08";
+pub const SHA256: &str = "10ec53851c8d0c790ea5c807aeedf17d3aefa26ff96e2d44ec392a870fb421b5";
 const VIRTUAL_DIGITAL_SHA256: &str =
-    "44a04300c5d893422cbf5b295dfdbf0908b39ed9afeb49aa4e0295056a143f14";
-const PRE_ASSIGNMENT_VIRTUAL_DIGITAL_SHA256: &str =
-    "c70af95fddc25150e5e68acf22b958c0864bb637f12cf9f92ae94d80d469d3fd";
+    "4b14d1e0e77f8d23b23936ffb9fa7d93d991fc1bc9ed04f8a4ff6fb54c465fb2";
 const PHYSICAL_PREVIEW_SHA256: &str =
     "953d8d58fc1386a6f671fab34b59e5d4252bb3d70a606648bb1a6b8caa1511f9";
 const ASSIGNMENTS_SHA256: &str = "f65cf8c313020c185f983eea1bcb34240a281efc8ecae0a596e86128a9e9a235";
@@ -26,32 +24,8 @@ const VIRTUAL_OPERATIONS: &[&str] = &[
     "getVirtualCircuit",
     "saveVirtualCircuit",
     "createVirtualExperiment",
-];
-const RETIRED_OPERATIONS: &[&str] = &[
-    "validateCircuit",
-    "previewCircuit",
-    "listCircuits",
-    "createCircuit",
-    "getCircuit",
-    "saveCircuit",
-    "listAssignments",
-    "createAssignment",
-    "getAssignment",
-    "publishAssignment",
-    "listAssignmentDocuments",
-    "createAssignmentDocument",
-    "getAssignmentDocument",
-    "saveAssignmentDocument",
-    "publishAssignmentDocument",
-    "listAssignmentsV2",
-    "getAssignmentV2",
-    "listAssignmentDocumentsV2",
-    "createAssignmentDocumentV2",
-    "getAssignmentDocumentV2",
-    "saveAssignmentDocumentV2",
-    "publishAssignmentDocumentV2",
-    "createExperiment",
-    "getExperimentDocumentReference",
+    "createPhysicalExperiment",
+    "getVirtualExperimentDocumentReference",
 ];
 pub fn load(root: &Path, implemented: &[&str]) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(root.join("contracts/api/openapi.json"))
@@ -60,22 +34,6 @@ pub fn load(root: &Path, implemented: &[&str]) -> Result<Vec<u8>, String> {
         return Err("OpenAPI handoff digest mismatch".into());
     }
     let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| "OpenAPI handoff invalid")?;
-    let paths = value["paths"]
-        .as_object_mut()
-        .ok_or("OpenAPI paths unavailable")?;
-    for methods in paths.values_mut() {
-        let methods = methods.as_object_mut().ok_or("OpenAPI path invalid")?;
-        methods.retain(|_, operation| {
-            operation["operationId"]
-                .as_str()
-                .is_none_or(|id| !RETIRED_OPERATIONS.contains(&id))
-        });
-    }
-    paths.retain(|_, methods| {
-        !methods
-            .as_object()
-            .is_some_and(|methods| methods.is_empty())
-    });
     value["info"]["version"] = Value::String(env!("CARGO_PKG_VERSION").into());
     let capture = value
         .pointer_mut("/paths/~1api~1captures~1{capture_id}~1payload/get/responses")
@@ -102,7 +60,6 @@ pub fn load(root: &Path, implemented: &[&str]) -> Result<Vec<u8>, String> {
         Ok(bytes) => {
             match format!("{:x}", Sha256::digest(&bytes)).as_str() {
                 VIRTUAL_DIGITAL_SHA256 => canonical_assignments = true,
-                PRE_ASSIGNMENT_VIRTUAL_DIGITAL_SHA256 => {}
                 _ => return Err("Virtual Digital OpenAPI handoff digest mismatch".into()),
             }
             let profile: Value = serde_json::from_slice(&bytes)
@@ -269,11 +226,9 @@ impl Routes {
                 let body = reference.map(|reference| {
                     let name = reference.rsplit('/').next().unwrap_or("");
                     if name.starts_with("Project")
-                        || name.starts_with("CircuitCreate")
-                        || name.starts_with("CircuitSave")
                         || name == "CircuitDelete"
                         || name.starts_with("AssignmentAuthoring")
-                        || name == "ExperimentCreateV2"
+                        || name == "PhysicalExperimentCreate"
                         || name.starts_with("Virtual")
                         || name == "CircuitGraphV13"
                     {

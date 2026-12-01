@@ -2,30 +2,17 @@
 
 [English](../../en/api/circuit-and-physical-lab.md) · [Tham chiếu đặc tả mạch](circuit-spec-reference.md) · [CIRNET Lab-First](https://github.com/cirnetlab/cirnet-rules/blob/master/docs/tai-lieu-kien-tuc-he-thong/cirnet-architecture-lab-first-vi.md) · [API ứng dụng](application.md)
 
-## CircuitGraph và cách đặt linh kiện
+## CircuitGraph và đặt linh kiện
 
-`CircuitGraph` là `DesignGraph` logic. Contracts `0.1.2` đã chọn có schema riêng cho `schema_version` 1.0, 1.1 và 1.2 bổ sung. Thao tác kiểm tra mạch cũ chấp nhận 1.0 và 1.1. `POST /api/v2/circuits/validate` và `POST /api/v2/circuits/physical-preview` chấp nhận 1.0, 1.1 và 1.2. Xem trước mạch vật lý là mô phỏng, có `provenance: simulation_preview`. Mô phỏng dùng các mô hình DC và số phục vụ học tập trong phạm vi thực thi được hỗ trợ. [Schema mạch](https://github.com/cirnetlab/cirnet-contracts/tree/524cc7a5e2e65f39077feefe70c7fb2ae3a773d6/contracts/circuit-schema) · [Đăng ký route theo phiên bản](https://github.com/cirnetlab/cirnet-remote/blob/df11ba3f53e33bf119217c396343b0bae1149faa/migration/python-reference/services/api/app/api/placement.py)
+CircuitGraph 1.3 là định dạng trao đổi của các revision schematic và bản lắp ráp native đã lưu, cùng các thư viện được ghim. Provenance ghi lại manifest và tài nguyên đã dùng để sinh bản chiếu. Việc soạn dự án, chọn thư viện và hoàn tác dùng tài liệu native. Remote lưu bản chiếu mạch theo revision bất biến.
 
-Khi gói Contracts đã chọn có handoff canonical preview được kiểm tra,
-`POST /api/v3/circuits/physical-preview` nhận CircuitGraph 1.3 và trả
-`PhysicalPreviewResult` hiện có. Thao tác dùng các bước kiểm tra phiên,
-origin và CSRF hiện hành. Hardware phân giải node board, đầu nối linh kiện
-và mô hình đã chọn ở trạm. Kết quả mô tả mô phỏng C++. Thu đo và cấp điện
-trên trạm vật lý vẫn theo quyền điều khiển và tiêu chí an toàn riêng.
+`POST /api/v3/circuits/validate` và `POST /api/v3/circuits/physical-preview` nhận CircuitGraph 1.3. Yêu cầu cần phiên hợp lệ, origin tin cậy và bảo vệ CSRF khi áp dụng. Xem trước trả về `PhysicalPreviewResult` với `provenance: simulation_preview`. Hardware đối chiếu nút trên board, liên kết và mô hình do trạm chọn. Việc thu tín hiệu và cấp nguồn vật lý có các điều kiện cấp quyền và an toàn riêng. [Profile HTTP](../operations/http-profiles.md) · [Schema CircuitGraph 1.3](https://github.com/cirnetlab/cirnet-contracts/blob/phase-03-review/contracts/circuit/circuit-v1.3.schema.json)
 
-| Phiên bản đồ thị | Đặt và lưu linh kiện |
-| --- | --- |
-| 1.0 | Chuỗi điểm cuối nguồn và đích logic giữ nguyên ý nghĩa ban đầu |
-| 1.1 | Tư thế gắn linh kiện cứng theo hệ tọa độ bo, linh kiện/vỏ có phiên bản và liên kết chân–tiếp điểm đã kiểm tra. Tài liệu trước đó giữ nguyên ý nghĩa. |
-| 1.2 | `FlexibleMountV1` bổ sung một tư thế 3D làm nguồn chuẩn cho thân linh kiện theo hệ tọa độ bo, profile cơ khí có phiên bản, hai liên kết chân–tiếp điểm ổn định và các điểm điều khiển chân dẫn có giới hạn. Linh kiện đã gắn lưu một tư thế duy nhất và chỉ lưu dữ liệu thiết kế. |
-
-Thao tác đặt tự động mới dùng `FlexibleMountV2` với `version: 2`, `geometryRevision: 2` và mẫu định tuyến tường minh. Tư thế V1 và điểm điều khiển uốn thủ công đã lưu tiếp tục chi phối những linh kiện tương ứng. Linh kiện vật lý đặt tự do có thể khóa `physicalDescriptor`. Bộ đọc phân giải đúng phiên bản linh kiện và vỏ cũ. Đọc hoặc lưu thông thường giữ nguyên hình học. Thao tác dựng lại hoặc chuyển đổi tường minh có thể chọn biểu diễn khác đã qua kiểm tra. Đây là hành vi đặt và lưu linh kiện đã triển khai. [Hướng dẫn đặt linh kiện](../architecture/component-placement.md) · [Đặc tả gắn linh hoạt đã chọn](https://github.com/cirnetlab/cirnet-contracts/blob/524cc7a5e2e65f39077feefe70c7fb2ae3a773d6/contracts/design-models/flexible-placement.md)
-
-Cổng nguồn/đích có tên và liên kết tiếp điểm đã khai báo xác định kết nối điện. Giữ các kiểm tra chuẩn về hướng, độ rộng, trùng lặp và ngõ kích bổ sung khi tạo mạch. Schema bộ nhớ giữ phiên bản `1.0` riêng. Điều khiển nguồn và thiết bị đo trên giao diện cần nguồn điện hoặc đường đo được khai báo riêng. [Biên bản kiểm chứng nguồn điện theo thời điểm](https://github.com/cirnetlab/cirnet-remote/blob/df11ba3f53e33bf119217c396343b0bae1149faa/docs/vi/history/power-supply-controls.md)
+Schematic native chứa cổng logic và net. Assembly native chứa tham chiếu package chính xác, tiếp điểm board, jumper và liên kết vật lý. Định dạng MemoryImage độc lập giữ phiên bản 1.0.
 
 ## Quan sát, bài tập và thực thi
 
-`DetectedTopologyGraph` là hợp đồng quan sát có phiên bản riêng. Nó giữ nguyên dây nối sai, thiếu hoặc phát sinh, thành phần chưa nhận dạng và điểm còn mơ hồ. Tiếp điểm vật lý, nút điện, tài nguyên định tuyến và kênh FPGA là các định danh khác nhau. `AssignmentDefinition` giữ liên kết `LabEndpoint`, cấu trúc và thiết kế tham chiếu tùy chọn, profile, hành vi mong đợi và chính sách đánh giá. Việc chấm dùng bằng chứng cấu trúc và chức năng theo chính sách của bài tập, độc lập với tọa độ đặt linh kiện của giảng viên.
+`DetectedTopologyGraph` là hợp đồng quan sát có phiên bản riêng. Nó giữ nguyên dây nối sai, thiếu hoặc phát sinh, thành phần chưa nhận dạng và điểm còn mơ hồ. Tiếp điểm vật lý, nút điện, tài nguyên định tuyến và kênh FPGA là các định danh khác nhau. `AssignmentDefinitionV3` giữ liên kết `LabEndpoint`, cấu trúc và thiết kế tham chiếu tùy chọn, profile, hành vi mong đợi và chính sách đánh giá. Việc chấm dùng bằng chứng cấu trúc và chức năng theo chính sách của bài tập, độc lập với tọa độ đặt linh kiện của giảng viên.
 
 Linh kiện quan sát được có thể cung cấp `pins: ObservedPinBinding[]`, gồm định danh chân/nút, độ tin cậy, vai trò suy ra và ghi nhận tùy chọn. Phần thiếu bằng chứng giữ trạng thái chưa rõ, và danh tính chưa xác định giữ `UNKNOWN`. Kiểm tra Python và trình duyệt từ chối chân hoặc kết nối trùng và tham chiếu nút không tồn tại. Bộ kiểm tra `CircuitGraph` hiện có kiểm tra `DesignGraph` tham chiếu.
 
@@ -36,7 +23,7 @@ Linh kiện quan sát được có thể cung cấp `pins: ObservedPinBinding[]`
 | `design_port` | Cổng thực thi ảo |
 | `node_id` cũ | Tên đã ngừng khuyến nghị, chỉ mang nghĩa vị trí cố định |
 
-Kênh thiết bị đo hiển thị cho người dùng, kể cả Logic Analyzer, đánh số từ **1**. Driver chuyển sang cách đánh số nội bộ. `TopologyResolutionResult` ghi `RESOLVED`, `PARTIAL`, `AMBIGUOUS` hoặc `UNRESOLVED` cùng nút điểm cuối thực tế quan sát được, độc lập với chấm điểm. Bằng chứng có cấu trúc giữ lỗi an toàn, chẩn đoán linh kiện/net/chân và các mốc chức năng mong đợi hoặc quan sát được. Hợp đồng Lab 1.0 hiện có đã đóng băng. `AssignmentDefinitionV2` mang tham chiếu Graph 1.2 qua thao tác soạn bài theo phiên bản và chế độ xem của sinh viên/giảng viên. Hardware RPC và các phiên bản Lab còn lại có miền phiên bản riêng.
+Kênh thiết bị đo hiển thị cho người dùng, kể cả Logic Analyzer, đánh số từ **1**. Driver chuyển sang cách đánh số nội bộ. `TopologyResolutionResult` ghi `RESOLVED`, `PARTIAL`, `AMBIGUOUS` hoặc `UNRESOLVED` cùng nút điểm cuối thực tế quan sát được, độc lập với chấm điểm. Bằng chứng có cấu trúc giữ lỗi an toàn, chẩn đoán linh kiện/net/chân và các mốc chức năng mong đợi hoặc quan sát được. Hợp đồng Lab 1.0 hiện có đã đóng băng. `AssignmentDefinitionV3` mang tham chiếu CircuitGraph 1.3 qua thao tác soạn bài theo phiên bản và chế độ xem của sinh viên/giảng viên. Hardware RPC và các phiên bản Lab còn lại có miền phiên bản riêng.
 
 ```text
 DetectedTopologyGraph -> TopologyResolver

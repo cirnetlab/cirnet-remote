@@ -5,7 +5,7 @@
 | Profile | Contract and supported client |
 | --- | --- |
 | Published system 0.1.4, Python API 0.1.2 | The immutable Contracts 0.1.2 handoff describes 63 operations. The published Python API serves the unversioned operations below and their V2 counterparts where present. Pair it with published Interface 0.1.4. |
-| CIRNET Remote | The authenticated handoff is projected to 46 HTTP operations in the served `/openapi.json`. Pair it with Interface and the SDK generated from this exact projection. After authorization, retired methods return 404 or 405. |
+| CIRNET Remote Phase 03 source | The served `/openapi.json` identifies the active operations. Pair Interface with an SDK generated from this exact export. After authorization, retired methods return 404 or 405. |
 
 The [cutover commit](https://github.com/cirnetlab/cirnet-remote/commit/06d205755acd956d42bdbab27efabadd51a37a9f)
 and [Unreleased notes](../../changelogs/README.md) record the
@@ -16,23 +16,24 @@ native.
 
 ## Virtual Digital candidate profile
 
-A candidate that includes the verified Contracts Virtual Digital fragment exports six additional operations. Pair Interface clients with the SDK generated from that exact `/openapi.json`.
+The Phase 03 source accepts CircuitGraph 1.3 and Assignment 3.0 through the canonical profile.
 
 | Operation | Route |
 | --- | --- |
 | Validate a CircuitGraph 1.3 projection | POST `/api/v3/circuits/validate` |
+| Preview a canonical physical layout in simulation | POST `/api/v3/circuits/physical-preview` |
 | List or create circuit records in an owned project | GET or POST `/api/v3/projects/{project_id}/circuits` |
 | Read or save a circuit record | GET or PUT `/api/v3/circuits/{document_id}` |
 | Create a simulation experiment from a saved circuit revision | POST `/api/v3/experiments` |
+| Admit a physical experiment for an assignment and station | POST `/api/v3/physical-experiments` |
+| Read an immutable experiment's circuit or assignment reference | GET `/api/v3/experiments/{experiment_id}/document-reference` |
+| Read or author Assignment 3.0 | `/api/v3/assignments` and `/api/v3/assignment-documents` |
 
 The circuit saves use the Remote revision for concurrency. The CircuitGraph provenance carries the native project and resource identities. Experiment creation copies the selected Remote revision into the experiment snapshot. Existing experiment operations handle Run, Stop, results and NCAP download. Select a station advertising Virtual Digital and configure its exact native model bindings before execution.
 
-Use the existing v2 interface for CircuitGraph 1.0–1.2 documents, physical preview and assignments.
+## Historical transition before Phase 03
 
-## Retired operations
-
-Methods and paths below are from the frozen handoff. Success status remains
-the same for each replacement. `V2` in an operation ID identifies that contract.
+The table records the earlier transition from the frozen Python handoff to the V2 profile. The current Remote source has retired those graph-bearing V2 operations too.
 
 | Python operation and route | Native replacement | Request or response change |
 | --- | --- | --- |

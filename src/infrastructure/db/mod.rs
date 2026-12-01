@@ -249,18 +249,6 @@ impl Db {
         after: i64,
         limit: i64,
     ) -> Result<Vec<CircuitRow>, DbError> {
-        self.list_circuits_for_profile(owner, project, after, limit, false)
-            .await
-    }
-
-    pub async fn list_circuits_for_profile(
-        &self,
-        owner: &str,
-        project: &str,
-        after: i64,
-        limit: i64,
-        virtual_digital: bool,
-    ) -> Result<Vec<CircuitRow>, DbError> {
         read_rows!(
             self,
             fetch_all,
@@ -268,13 +256,12 @@ impl Db {
                     name, graph_schema_version, created_at, updated_at, revision, deleted
              FROM circuit_documents
              WHERE owner_id = $1 AND project_id = $2 AND deleted = FALSE AND sequence > $3
-               AND (graph_schema_version = '1.3') = $5
+               AND graph_schema_version = '1.3'
              ORDER BY circuit_documents.sequence LIMIT $4",
             owner,
             project,
             after,
             limit,
-            virtual_digital,
         )
     }
 
