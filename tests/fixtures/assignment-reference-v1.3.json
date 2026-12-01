@@ -1,0 +1,253 @@
+{
+  "schema_version": "1.3",
+  "circuit_id": "schematic",
+  "provenance": {
+    "kind": "native",
+    "project_id": "native-mount",
+    "manifest_sha256": "0c4d42bfd68007d3577f1370a294413ecdf7ce04a2d89bbeb2c1ea0ff538cae6",
+    "schematic_id": "schematic",
+    "assembly_id": "assembly",
+    "resources": [
+      {
+        "id": "assembly",
+        "kind": "assembly",
+        "sha256": "fb88d8f20da12002de77ee54c18c4288d3385c9225fcc362ac9ef1be07fb4a9a",
+        "schema_version": "cirnet-assembly-1.1"
+      },
+      {
+        "id": "cirnet-standard",
+        "kind": "library",
+        "sha256": "22d1c46c066b5ff6f44aa6ccc80cfe9d45f2f1ed01409b5eae90c156fa48f1f3",
+        "schema_version": "cirnet-library-1.1"
+      },
+      {
+        "id": "schematic",
+        "kind": "schematic",
+        "sha256": "917c1054334e1cdd341fed97303268baec7c6cfe34d4979d536beb848b4944c4",
+        "schema_version": "cirnet-schematic-1.1"
+      }
+    ]
+  },
+  "instances": [
+    {
+      "id": "instance-9d466673-ddb4-43eb-896d-110a976d6b51",
+      "component": {
+        "library": {
+          "id": "cirnet-standard",
+          "version": "r1",
+          "sha256": "22d1c46c066b5ff6f44aa6ccc80cfe9d45f2f1ed01409b5eae90c156fa48f1f3"
+        },
+        "component_id": "GENERIC-RESISTOR-AXIAL",
+        "revision": "r7",
+        "variant": "standard"
+      },
+      "ports": [
+        {
+          "id": "A",
+          "direction": "inout",
+          "domain": "analog",
+          "width": 1
+        },
+        {
+          "id": "B",
+          "direction": "inout",
+          "domain": "analog",
+          "width": 1
+        }
+      ],
+      "placements": [
+        {
+          "id": "unit-0",
+          "sheet": "main",
+          "symbol": "GENERIC-RESISTOR-AXIAL",
+          "unit": "main",
+          "position_nm": [
+            "0",
+            "0"
+          ],
+          "orientation": "0"
+        }
+      ],
+      "properties_json": "{\"extensions\":null,\"placement_extensions\":{},\"reference\":\"R1\"}"
+    }
+  ],
+  "nets": [],
+  "sheets": [
+    {
+      "id": "main",
+      "name": "Main"
+    }
+  ],
+  "connection_points": [
+    {
+      "id": "pin-0752bb2e0c7477c513122a85a02971057e5101989d3fad9fab84c2e58355d5b0",
+      "sheet": "main",
+      "position_nm": [
+        "-3810000",
+        "0"
+      ],
+      "kind": "pin",
+      "terminal": {
+        "instance": "instance-9d466673-ddb4-43eb-896d-110a976d6b51",
+        "port": "A"
+      }
+    },
+    {
+      "id": "pin-637e4f6b73fcf37cd3b91fed68d185bbc05a1183a837c6f75b5d1f85ed734cca",
+      "sheet": "main",
+      "position_nm": [
+        "3810000",
+        "0"
+      ],
+      "kind": "pin",
+      "terminal": {
+        "instance": "instance-9d466673-ddb4-43eb-896d-110a976d6b51",
+        "port": "B"
+      }
+    }
+  ],
+  "physical": {
+    "instances": [
+      {
+        "id": "part-f3fce95c-82a3-4ba2-93a6-1cb1639c525f",
+        "translation_mm": [
+          0,
+          0,
+          0
+        ],
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "id": "part-37b1881d-8450-4e50-a58e-9c023e99e758",
+        "translation_mm": [
+          -71.11999999999999,
+          7.712384615384615,
+          -13.969999999999999
+        ],
+        "rotation_xyzw": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ],
+        "parent": "part-f3fce95c-82a3-4ba2-93a6-1cb1639c525f",
+        "schematic_instance": "instance-9d466673-ddb4-43eb-896d-110a976d6b51",
+        "package": {
+          "id": "GENERIC-RESISTOR-AXIAL.GENERIC-AXIAL-R49-762-BBI3",
+          "revision": "r2",
+          "profile": "GENERIC-RESISTOR-AXIAL.flex-sealed-resistor-r49-bbi3",
+          "profile_revision": "r1",
+          "geometry_revision": "r1"
+        },
+        "component": {
+          "library": {
+            "id": "cirnet-standard",
+            "version": "r1",
+            "sha256": "22d1c46c066b5ff6f44aa6ccc80cfe9d45f2f1ed01409b5eae90c156fa48f1f3"
+          },
+          "component_id": "GENERIC-RESISTOR-AXIAL",
+          "revision": "r7",
+          "variant": "standard"
+        },
+        "terminal_ports": [
+          {
+            "terminal": "A",
+            "port": "A"
+          },
+          {
+            "terminal": "B",
+            "port": "B"
+          }
+        ]
+      }
+    ],
+    "boards": [
+      {
+        "instance": "part-f3fce95c-82a3-4ba2-93a6-1cb1639c525f",
+        "id": "breadboard-830-v1",
+        "revision": "r1",
+        "contacts": [
+          {
+            "id": "terminal_cA_c02",
+            "position_mm": [
+              -76.19999999999999,
+              6.037384615384615,
+              -13.969999999999999
+            ],
+            "node": "terminal_cAE_c02"
+          },
+          {
+            "id": "terminal_cA_c06",
+            "position_mm": [
+              -66.03999999999999,
+              6.037384615384615,
+              -13.969999999999999
+            ],
+            "node": "terminal_cAE_c06"
+          }
+        ],
+        "library": {
+          "id": "cirnet-standard",
+          "version": "r1",
+          "sha256": "22d1c46c066b5ff6f44aa6ccc80cfe9d45f2f1ed01409b5eae90c156fa48f1f3"
+        }
+      }
+    ],
+    "mounts": [
+      {
+        "instance": "part-37b1881d-8450-4e50-a58e-9c023e99e758",
+        "board": "part-f3fce95c-82a3-4ba2-93a6-1cb1639c525f",
+        "mode": "flexible",
+        "contacts": [
+          {
+            "terminal": "A",
+            "contact": "terminal_cA_c02"
+          },
+          {
+            "terminal": "B",
+            "contact": "terminal_cA_c06"
+          }
+        ],
+        "leads": [
+          {
+            "terminal": "A",
+            "points_mm": [
+              [
+                -76.2,
+                7.712384615384615,
+                -13.969999999999999
+              ]
+            ]
+          },
+          {
+            "terminal": "B",
+            "points_mm": [
+              [
+                -66.03999999999999,
+                7.712384615384615,
+                -13.969999999999999
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "presentation_json": "{\"annotation_styles\":null,\"annotations\":null,\"description\":null,\"labels\":null,\"pin_placements\":{\"pin-0752bb2e0c7477c513122a85a02971057e5101989d3fad9fab84c2e58355d5b0\":{\"placement\":\"unit-0\",\"symbol_pin\":\"A\"},\"pin-637e4f6b73fcf37cd3b91fed68d185bbc05a1183a837c6f75b5d1f85ed734cca\":{\"placement\":\"unit-0\",\"symbol_pin\":\"B\"}},\"sheet_ports\":null,\"wires\":[]}",
+  "extensions_json": "{\"buses\":{},\"envelopes\":{},\"nets\":{},\"schematic\":null,\"sheets\":{}}"
+}

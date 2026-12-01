@@ -26,11 +26,11 @@ pub async fn dispatch(
     body: &[u8],
 ) -> Option<Result<Response, ApiError>> {
     let decoded = decode_path(uri.path());
-    let route = decoded.strip_prefix("/api/v2/")?;
+    let route = decoded.strip_prefix("/api/v3/")?;
     let parts: Vec<_> = route.split('/').collect();
     let operation = match parts.as_slice() {
-        ["assignments"] if *method == Method::GET => "legacy_list",
-        ["assignments", _] if *method == Method::GET => "legacy_get",
+        ["assignments"] if *method == Method::GET => "list_disclosed",
+        ["assignments", _] if *method == Method::GET => "get_disclosed",
         ["assignment-documents"] if *method == Method::GET => "list",
         ["assignment-documents"] if *method == Method::POST => "create",
         ["assignment-documents", _] if *method == Method::GET => "get",
@@ -45,26 +45,26 @@ pub async fn dispatch(
                 .as_ref()
                 .ok_or_else(|| ApiError::new("UNAVAILABLE", 503))?;
             let result = match operation {
-                "legacy_list" => service.legacy_list(context, true).await,
-                "legacy_get" => service.legacy_view(context, parts[1], true).await,
+                "list_disclosed" => service.list_disclosed(context).await,
+                "get_disclosed" => service.get_disclosed(context, parts[1]).await,
                 "list" => {
                     let (limit, cursor) = crate::http_api::page_query(uri.query())?;
                     service
-                        .list_documents(context, limit as usize, cursor.as_deref(), true)
+                        .list_documents(context, limit as usize, cursor.as_deref())
                         .await
                 }
-                "get" => service.get_document(context, parts[1], true).await,
+                "get" => service.get_document(context, parts[1]).await,
                 "create" | "save" | "publish" => {
                     let name = match operation {
-                        "create" => "AssignmentAuthoringCreateV2",
-                        "save" => "AssignmentAuthoringSaveV2",
-                        _ => "AssignmentAuthoringPublicationV2",
+                        "create" => "AssignmentAuthoringCreateV3",
+                        "save" => "AssignmentAuthoringSaveV3",
+                        _ => "AssignmentAuthoringPublicationV3",
                     };
                     let value = contract_body_profile(&state.registry, name, "structural", body)?;
                     match operation {
-                        "create" => service.create(context, &value["definition"], true).await,
-                        "save" => service.save(context, parts[1], &value, true).await,
-                        _ => service.publish(context, parts[1], &value, true).await,
+                        "create" => service.create(context, &value["definition"]).await,
+                        "save" => service.save(context, parts[1], &value).await,
+                        _ => service.publish(context, parts[1], &value).await,
                     }
                 }
                 _ => unreachable!(),

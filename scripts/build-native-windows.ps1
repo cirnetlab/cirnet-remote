@@ -98,6 +98,7 @@ $contractHash = Get-Sha $contractReceipt
 $contractCrate = Join-Path $env:CARGO_TARGET_DIR "package/cirnet-contracts-native-$version.crate"
 In-Directory $contracts { node scripts/check-native-package.mjs $contractPackage $contractCrate }
 $env:CIRNET_CONTRACTS_ROOT = Join-Path $contractPackage 'resources'
+node (Join-Path $contracts 'tools/codegen/generate-native-catalog.mjs') $contracts (Join-Path $session 'native-catalog')
 
 if ($QualifiedSimulatorCandidate) {
     $qualified = (Resolve-Path -LiteralPath $QualifiedSimulatorCandidate).Path

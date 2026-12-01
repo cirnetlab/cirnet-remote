@@ -140,24 +140,14 @@ impl ExperimentManager {
                 .admission_sequence()
                 .await
                 .map_err(runtime_error)?;
-            for mut row in queued {
-                if row.payload.get("_assignment_snapshot").is_none() {
-                    let assignment = self.assignment_snapshot(&row).await;
-                    let snapshot = match assignment {
-                        Ok(snapshot) => snapshot,
-                        Err(error) if error.status == 404 => {
-                            self.save(&state, &row, "COMPLETE", json!({
-                                "queue_position":null, "error_code":"ASSIGNMENT_NOT_FOUND",
-                                "execution_decision":{"schema_version":"1.0","decision":"BLOCK_UNEXECUTABLE",
-                                    "reasons":["Legacy assignment is missing"]},
-                            })).await?;
-                            continue;
-                        }
-                        Err(error) => return Err(error),
-                    };
-                    row = self.save(&state, &row, "QUEUED", json!({
-                        "_assignment_snapshot":snapshot, "_snapshot_provenance":"legacy_recovery",
+            for row in queued {
+                if let Err(error) = self.assignment_snapshot(&row) {
+                    self.save(&state, &row, "COMPLETE", json!({
+                        "queue_position":null, "error_code":error.code,
+                        "execution_decision":{"schema_version":"1.0","decision":"BLOCK_UNEXECUTABLE",
+                            "reasons":["The saved canonical assignment snapshot is unavailable"]},
                     })).await?;
+                    continue;
                 }
                 state
                     .queues
@@ -269,7 +259,7 @@ impl ExperimentManager {
         let station = field(&row.payload, "station_id")?;
         let mode = field(&row.payload, "mode")?;
         let target = target(&row.payload)?;
-        let assignment = self.assignment_snapshot(&row).await?;
+        let assignment = self.assignment_snapshot(&row)?;
         let assignment = (!assignment.is_null()).then_some(&assignment);
         self.check_authority().await?;
         let caps = self

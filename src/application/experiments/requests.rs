@@ -98,8 +98,7 @@ impl ExperimentManager {
         if virtual_digital
             && (caps.mode != "simulation"
                 || request.get("circuit_document_id").is_none()
-                || request.get("circuit_revision").is_none()
-                || request.get("assignment_id").is_some())
+                || request.get("circuit_revision").is_none())
         {
             return Err(invalid());
         }
@@ -108,6 +107,17 @@ impl ExperimentManager {
             None => None,
         };
         let assignment_definition = assignment.as_ref().map(|snapshot| &snapshot.definition);
+        if let Some(definition) = assignment_definition {
+            if definition["schema_version"] != "3.0"
+                || (caps.mode == "simulation" && !virtual_digital)
+            {
+                return Err(ApiError::new("UNSUPPORTED_DOCUMENT_VERSION", 422));
+            }
+            self.0
+                .registry
+                .validate("AssignmentDefinitionV3", "structural", definition)
+                .map_err(|_| invalid())?;
+        }
         let (graph, reference) = if request.get("circuit_document_id").is_some()
             || request.get("circuit_revision").is_some()
         {
@@ -185,7 +195,7 @@ impl ExperimentManager {
             "topology_resolution":null, "functional_verification":{"schema_version":"1.0","status":"NOT_EVALUATED","issues":[]},
             "capture":null, "assessment":null, "error_code":null, "queue_position":null, "lease_expires_at":null,
             "_circuit_graph":graph, "_configuration":config, "_assignment_snapshot":assignment_definition,
-            "_snapshot_provenance":"created", "_capabilities":caps_json, "_creation_request_id":request_id,
+            "_capabilities":caps_json, "_creation_request_id":request_id,
         });
         if let Some(reference) = reference {
             record["_document_reference"] = reference;

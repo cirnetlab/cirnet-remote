@@ -89,7 +89,13 @@ fn openapi_export_matches_current_route_inventory() {
     let document: serde_json::Value = serde_json::from_slice(&exported.stdout).unwrap();
     assert_eq!(document["info"]["version"], env!("CARGO_PKG_VERSION"));
     assert!(document["paths"]["/api/assignments"].is_null());
-    assert!(document["paths"]["/api/v2/assignments"]["get"].is_object());
+    assert!(document["paths"]["/api/v2/assignments"].is_null());
+    if root
+        .join("contracts/api/canonical-assignments.openapi.json")
+        .is_file()
+    {
+        assert!(document["paths"]["/api/v3/assignments"]["get"].is_object());
+    }
     assert!(document["paths"]["/api/circuits/{document_id}"]["get"].is_null());
     assert!(document["paths"]["/api/circuits/{document_id}"]["delete"].is_object());
     assert!(document["paths"]["/api/experiments"]["post"].is_null());
@@ -115,6 +121,13 @@ fn openapi_export_matches_current_route_inventory() {
         "getAssignmentDocument",
         "saveAssignmentDocument",
         "publishAssignmentDocument",
+        "listAssignmentsV2",
+        "getAssignmentV2",
+        "listAssignmentDocumentsV2",
+        "createAssignmentDocumentV2",
+        "getAssignmentDocumentV2",
+        "saveAssignmentDocumentV2",
+        "publishAssignmentDocumentV2",
         "createExperiment",
         "getExperimentDocumentReference",
     ]
@@ -148,9 +161,25 @@ fn openapi_export_matches_current_route_inventory() {
             "{id}"
         );
     }
-    for (id, route) in &current {
-        assert_eq!(old.get(id), Some(route), "{id}");
+    let mut expected = old.clone();
+    for id in expected_removed {
+        expected.remove(id);
     }
+    let selected_overlays = [
+        "virtual-digital.openapi.json",
+        "canonical-physical-preview.openapi.json",
+        "canonical-assignments.openapi.json",
+    ]
+    .into_iter()
+    .filter_map(|file| std::fs::read(root.join("contracts/api").join(file)).ok())
+    .map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap())
+    .collect::<Vec<_>>();
+    for overlay in &selected_overlays {
+        for (id, definition) in inventory(overlay) {
+            assert!(expected.insert(id, definition).is_none(), "{id}");
+        }
+    }
+    assert_eq!(current, expected);
     let capture_path = "/api/captures/{capture_id}/payload";
     let capture = &document["paths"][capture_path]["get"]["responses"];
     let old_capture = &baseline["paths"][capture_path]["get"]["responses"];
@@ -164,14 +193,13 @@ fn openapi_export_matches_current_route_inventory() {
         "#/components/schemas/ErrorEnvelope"
     );
     let operations: BTreeSet<_> = current.keys().copied().collect();
-    assert_eq!(operations.len(), 46);
     let registered = Command::new(env!("CARGO_BIN_EXE_cirnet-remote"))
         .arg("--route-inventory")
         .output()
         .unwrap();
     assert!(registered.status.success());
     let registered: Vec<String> = serde_json::from_slice(&registered.stdout).unwrap();
-    assert_eq!(registered.len(), 46);
+    assert_eq!(registered.len(), operations.len());
     assert_eq!(
         registered
             .iter()

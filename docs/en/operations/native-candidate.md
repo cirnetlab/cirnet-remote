@@ -39,7 +39,7 @@ Interface SDK is generated against the newly built Remote's OpenAPI export.
 The Embedded Hardware source archive records the selected Contracts FPGA schema.
 Use `-Offline` when the locked Rust and npm dependencies are cached.
 
-Select the approved Virtual Digital Contracts extension by its exact commit. The Interface native project helper uses the frozen Foundation production revision for projection. If the selected Interface includes the helper, the manifest pins its executable. Start it separately with an absolute project manifest path and the workbench origin.
+Select the approved Virtual Digital Contracts extension by its exact commit. The Interface native project helper combines the selected Contracts projection adapter with the pinned Project Manager and Format Core. The candidate manifest pins the helper executable.
 
 The session's `assembly-result.json` gives the bundle directory, archive
 and their digests. The manifest records each input tree, tool versions and the
@@ -61,7 +61,9 @@ For a read-only RPC readiness check, set `CIRNET_HARDWARE_GRPC_TARGET` to
 the selected loopback endpoint and invoke `cirnet-remote.exe --check-hardware`.
 It confirms an available virtual digital station without opening the database.
 
-For native CircuitGraph 1.3 experiments, pass `-NativeBindings` with the absolute path to the station's reviewed model binding file and `-NativeBindingsSha256` with its lowercase SHA-256. Use both arguments with `Start` or `Restart` and keep the reviewed binding file with the candidate. `Doctor` checks the selected file and digest.
+The build generates the standard native library and its station model bindings from the selected Contracts catalogs. `Start`, `Restart` and `Doctor` verify the packaged bindings against the manifest. To use a different reviewed binding file, supply its absolute path with `-NativeBindings` and lowercase SHA-256 with `-NativeBindingsSha256`.
+
+Run `-Action Author -ProjectFile ABSOLUTE_PATH.cirproj` from the candidate root. The helper checks the packaged library against the manifest and prints a token for the Native project panel. Create the project and select **Initialize standard workspace** to register the library, schematic and assembly in one transaction.
 
 ## Verify the installed bundle
 

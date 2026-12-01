@@ -37,7 +37,7 @@ Hardware và Remote biên dịch với Contracts trong phiên đó. SDK của In
 ghi schema giao thức FPGA đã chọn của Contracts. Dùng `-Offline` khi cache đã
 có các phụ thuộc Rust và npm theo lockfile.
 
-Chọn đúng commit của phần mở rộng Virtual Digital đã phê duyệt. Tiến trình hỗ trợ dự án trong Interface dùng revision sản phẩm Foundation đã đóng băng để sinh bản chiếu. Nếu bản Interface đã chọn có tiến trình này, manifest ghi định danh tệp thực thi. Khởi chạy riêng với đường dẫn tuyệt đối tới manifest dự án và origin của workbench.
+Chọn đúng commit của phần mở rộng Virtual Digital đã phê duyệt. Tiến trình hỗ trợ dự án trong Interface dùng Projection Adapter từ Contracts đã chọn cùng Project Manager và Format Core đã ghim. Manifest của ứng viên ghi định danh tệp thực thi của tiến trình này.
 
 `assembly-result.json` trong phiên build ghi thư mục ứng viên, tệp nén và các
 digest. Manifest ghi từng bộ nguồn, phiên bản công cụ và kích thước, SHA-256
@@ -60,7 +60,9 @@ kết nối WebSocket. Ba cổng phải khác nhau.
 endpoint loopback đã chọn rồi gọi `cirnet-remote.exe --check-hardware`.
 Lệnh kiểm tra trạm số ảo đang khả dụng mà không mở cơ sở dữ liệu.
 
-Với thí nghiệm CircuitGraph 1.3 native, truyền đường dẫn tuyệt đối của tệp ánh xạ model đã duyệt qua `-NativeBindings` và SHA-256 viết thường qua `-NativeBindingsSha256`. Dùng cả hai tham số với `Start` hoặc `Restart`. Giữ tệp đã duyệt cùng ứng viên. `Doctor` kiểm tra tệp và SHA-256 đã chọn.
+Bản build sinh thư viện native chuẩn và bảng ánh xạ model cho station từ các danh mục Contracts đã chọn. `Start`, `Restart` và `Doctor` đối chiếu bảng ánh xạ đóng gói với manifest. Để dùng bảng đã duyệt khác, truyền đường dẫn tuyệt đối qua `-NativeBindings` và SHA-256 viết thường qua `-NativeBindingsSha256`.
+
+Chạy `-Action Author -ProjectFile DUONG_DAN_TUYET_DOI.cirproj` từ thư mục gốc của ứng viên. Helper đối chiếu thư viện đóng gói với manifest và in token dành cho bảng Native project. Tạo dự án và chọn **Initialize standard workspace** để đăng ký thư viện, schematic và assembly trong một giao dịch.
 
 ## Kiểm tra bản đã cài đặt
 

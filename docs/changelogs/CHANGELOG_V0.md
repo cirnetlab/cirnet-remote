@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Use canonical circuit references for Assignment 3.0 and preserve authorized assignment revisions during Virtual Digital execution.
+
 ### Added
 
 - Serve canonical CircuitGraph 1.3 physical preview with the reviewed Contracts handoff and the existing Hardware simulation result.

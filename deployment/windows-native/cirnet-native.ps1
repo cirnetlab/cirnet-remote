@@ -1,7 +1,7 @@
 [CmdletBinding(PositionalBinding=$false)]
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('Install','Doctor','Migrate','BootstrapAdmin','Maintenance','Start','Stop','Restart','Backup','Restore')]
+    [ValidateSet('Install','Doctor','Migrate','BootstrapAdmin','Maintenance','Start','Stop','Restart','Backup','Restore','Author')]
     [string] $Action,
     [string] $BundleDirectory,
     [string] $InstallDirectory,
@@ -13,6 +13,7 @@ param(
     [ValidateRange(1024,65535)][uint16] $DevPort,
     [string] $NativeBindings,
     [string] $NativeBindingsSha256,
+    [string] $ProjectFile,
     [string] $Username,
     [ValidateRange(1,1000)][int] $Limit = 100,
     [switch] $DryRun,
@@ -174,6 +175,12 @@ $settings = @{
     CIRNET_SIMULATION_BACKEND = 'cpp'
     CIRNET_SIM_CPP_WORKER = $worker
     CIRNET_SIM_CPP_WORKER_SHA256 = $workerRecord[0].sha256
+}
+$standardBindingPath = 'resources/native-catalog/cirnet-standard-bindings.json'
+$standardBindings = @($manifest.files | Where-Object { $_.path -ceq $standardBindingPath })
+if ($standardBindings.Count -eq 1) {
+    $settings.CIRNET_SIM_NATIVE_BINDINGS = Join-InventoryPath $root $standardBindingPath
+    $settings.CIRNET_SIM_NATIVE_BINDINGS_SHA256 = $standardBindings[0].sha256
 }
 if ($NativeBindings -or $NativeBindingsSha256) {
     if ($NativeBindings -notmatch '^[A-Za-z]:[\\/]' -or $NativeBindingsSha256 -cnotmatch '^[a-f0-9]{64}$') {
@@ -373,6 +380,18 @@ function Get-SnapshotFiles {
 }
 
 switch ($Action) {
+    'Author' {
+        if ($ProjectFile -notmatch '^[A-Za-z]:[\\/].+\.cirproj$') {
+            throw 'Supply an absolute local .cirproj path in -ProjectFile.'
+        }
+        $catalogPath = 'resources/native-catalog/cirnet-standard.cirlib'
+        $records = @($manifest.files | Where-Object { $_.path -ceq $catalogPath })
+        if ($records.Count -ne 1) { throw 'The manifest does not contain the standard native library.' }
+        $catalog = Join-InventoryPath $root $catalogPath
+        $helper = Join-InventoryPath $root 'bin/cirnet-native-project.exe'
+        & $helper $ProjectFile $origin $catalog $records[0].sha256
+        if ($LASTEXITCODE -ne 0) { throw 'The native project helper exited unsuccessfully.' }
+    }
     'Doctor' {
         Confirm-NativeContracts
         Invoke-Remote @('--help')

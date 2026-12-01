@@ -888,6 +888,94 @@ mod tests {
     use super::*;
     use std::{env, fs, path::Path};
 
+    fn canonical_assignment_and_scan() -> (Value, Value) {
+        let library = json!({"id":"parts","version":"1","sha256":"a".repeat(64)});
+        let gate =
+            json!({"library":library,"component_id":"74HC08","revision":"r1","variant":"dip"});
+        let led = json!({"library":library,"component_id":"LED","revision":"r1","variant":"th"});
+        let design = json!({
+            "schema_version":"1.3",
+            "circuit_id":"assessment",
+            "provenance":{
+                "kind":"native", "project_id":"exercise", "manifest_sha256":"b".repeat(64),
+                "schematic_id":"drawing", "assembly_id":"bench",
+                "resources":[
+                    {"id":"parts","kind":"library","sha256":"a".repeat(64)},
+                    {"id":"drawing","kind":"schematic","sha256":"c".repeat(64)},
+                    {"id":"bench","kind":"assembly","sha256":"d".repeat(64)}
+                ]
+            },
+            "instances":[
+                {"id":"U","component":gate,"ports":[{"id":"logic-in"},{"id":"logic-out"}]},
+                {"id":"L","component":led,"ports":[{"id":"anode"},{"id":"cathode"}]}
+            ],
+            "nets":[{"id":"signal","terminals":[{"instance":"U","port":"logic-out"},{"instance":"L","port":"anode"}]}],
+            "physical":{
+                "instances":[
+                    {"id":"board","translation_mm":[0,0,0],"rotation_xyzw":[0,0,0,1],"scale":[1,1,1]},
+                    {"id":"gate-placement","parent":"board","schematic_instance":"U","component":gate,
+                     "translation_mm":[0,0,0],"rotation_xyzw":[0,0,0,1],"scale":[1,1,1],
+                     "package":{"id":"DIP14","revision":"r1"},
+                     "terminal_ports":[{"terminal":"1","port":"logic-in"},{"terminal":"8","port":"logic-out"}]},
+                    {"id":"led-placement","schematic_instance":"L","component":led,
+                     "translation_mm":[0,0,0],"rotation_xyzw":[0,0,0,1],"scale":[1,1,1],
+                     "package":{"id":"TH2","revision":"r1"},
+                     "terminal_ports":[{"terminal":"A","port":"anode"},{"terminal":"K","port":"cathode"}]}
+                ],
+                "boards":[{"instance":"board","id":"bench-top","revision":"r1","contacts":[
+                    {"id":"A1","position_mm":[0,0,0],"node":"tie"},
+                    {"id":"B1","position_mm":[0,0,0],"node":"tie"}
+                ]}],
+                "mounts":[{"instance":"gate-placement","board":"board","mode":"rigid",
+                           "contacts":[{"terminal":"8","contact":"A1"}]}],
+                "links":[{"id":"lead","start":{"kind":"contact","board":"board","contact":"B1"},
+                          "end":{"kind":"port","instance":"led-placement","port":"anode"}}]
+            }
+        });
+        let scan = json!({
+            "schema_version":"1.0","scan_id":"station-scan",
+            "nodes":[{"node_id":"P1"},{"node_id":"P8"},{"node_id":"LA"},{"node_id":"LK"}],
+            "connections":[{"node_ids":["P8","LA"]}],
+            "components":[
+                {"component_id":"seen-gate","kind":"OBSERVED_PHYSICAL_COMPONENT","identity":"74HC08","package":"DIP14",
+                 "node_ids":["P1","P8"],"pins":[{"pin_id":"1","node_id":"P1"},{"pin_id":"8","node_id":"P8"}]},
+                {"component_id":"seen-led","kind":"OBSERVED_PHYSICAL_COMPONENT","identity":"LED","package":"TH2",
+                 "node_ids":["LA","LK"],"pins":[{"pin_id":"A","node_id":"LA"},{"pin_id":"K","node_id":"LK"}]}
+            ],
+            "ambiguities":[]
+        });
+        (json!({"reference_design_graph":design}), scan)
+    }
+
+    #[test]
+    #[ignore = "requires the selected Contracts registry"]
+    fn canonical_assignment_keeps_observed_topology_separate_from_design() {
+        let root = env::var_os("CIRNET_CONTRACTS_ROOT").expect("selected Contracts root");
+        let registry = Registry::load(Path::new(&root)).unwrap();
+        let (mut assignment, observed) = canonical_assignment_and_scan();
+        cirnet_contracts_native::circuit_graph::CircuitGraphV13::from_value(
+            assignment["reference_design_graph"].clone(),
+        )
+        .unwrap();
+        let verify = |assignment: &Value, observed: &Value| {
+            verify_topology(&registry, Some(assignment), observed, None).unwrap()
+        };
+
+        assert_eq!(verify(&assignment, &observed)["status"], "UNKNOWN");
+        assignment["reference_topology_graph"] = observed.clone();
+        let result = verify(&assignment, &observed);
+        assert_eq!(result["status"], "MATCH");
+        assert_eq!(array(&result["matched_components"]).len(), 2);
+
+        let mut disconnected = observed.clone();
+        disconnected["connections"] = json!([]);
+        assert_eq!(verify(&assignment, &disconnected)["status"], "MISMATCH");
+
+        assignment["lab_endpoints"] = json!([{"endpoint_id":"monitor","role":"OUTPUT_SENSE","reference_node_id":"authored-only"}]);
+        let resolution = resolve_topology(&registry, Some(&assignment), &observed, None).unwrap();
+        assert!(array(&resolution["endpoint_bindings"]).is_empty());
+    }
+
     #[test]
     #[ignore = "requires the exact Python topology fixture and Contracts registry"]
     fn resolver_budgets_and_short_diagnostics_match_python() {

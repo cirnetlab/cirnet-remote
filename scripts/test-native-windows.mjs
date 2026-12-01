@@ -29,10 +29,15 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const manifestBytes = readFileSync(manifestPath)
 assert.equal(digest(manifestBytes), hash, 'Reviewed manifest digest differs')
 const manifest = JSON.parse(manifestBytes)
-const nativeProfile = manifest.files.some(file => file.path === 'resources/contracts/api/virtual-digital.openapi.json')
-const nativeFixtures = browserRoot && nativeProfile
-  ? join(build, 'src', repositories.hardware, 'tests', 'rpc', 'fixtures')
-  : null
+const catalogFiles = ['cirnet-standard.cirlib', 'cirnet-standard-bindings.json']
+for (const name of catalogFiles) {
+  const relative = 'resources/native-catalog/' + name
+  const entries = manifest.files.filter(file => file.path === relative)
+  assert.equal(entries.length, 1, `Expected one packaged native catalog entry for ${name}`)
+  assert.equal(sha256(join(bundle, relative)), entries[0].sha256)
+}
+const hardwareFixtures = join(build, 'src', repositories.hardware, 'tests', 'rpc', 'fixtures')
+const nativeFixtures = browserRoot ? hardwareFixtures : null
 const nativeBindings = nativeFixtures ? join(nativeFixtures, 'native-model-bindings.json') : null
 const nativeBindingArguments = nativeBindings ? [
   '-NativeBindings', nativeBindings, '-NativeBindingsSha256', sha256(nativeBindings),
@@ -58,12 +63,8 @@ const password = randomBytes(24).toString('base64url')
 const results = []
 const http = []
 const processSnapshots = []
-const savedGraph = {
-  schema_version: '1.0', circuit_id: 'packaged-native-save',
-  modules: [{ id: 'S', type: 'DIGITAL_SWITCH', properties: { state: true } }, { id: 'L', type: 'LED' }],
-  connections: [{ source: 'S.OUT', destination: 'L.IN' }],
-  metadata: { name: 'Packaged native save', smoke_extension: { retain: [true, 7] } },
-}
+const savedGraph = JSON.parse(readFileSync(join(hardwareFixtures, 'native-and-v1.3.json'), 'utf8'))
+const savedName = 'Packaged native save'
 const childEnv = {
   ...Object.fromEntries(Object.entries(process.env)
     .filter(([name]) => !['path', 'psmodulepath'].includes(name.toLowerCase()))),
@@ -71,12 +72,14 @@ const childEnv = {
   PSModulePath: join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules'),
 }
 
-async function withNativeProject(callback) {
+async function withNativeProject(callback, standard = false) {
   if (!hasAuthoring || !nativeFixtures) return callback('')
-  const directory = join(session, 'native-project')
+  const directory = join(session, standard ? 'standard-project' : 'native-project')
   mkdirSync(directory)
-  const helper = spawn(join(install, 'bin/cirnet-native-project.exe'),
-    [join(directory, 'native-and.cirproj'), origin], { windowsHide: true, env: childEnv })
+  const projectFile = join(directory, standard ? 'standard.cirproj' : 'native-and.cirproj')
+  const helper = standard
+    ? spawn(shell, command(install, 'Author', data, ['-ProjectFile', projectFile]), { windowsHide: true, env: childEnv })
+    : spawn(join(install, 'bin/cirnet-native-project.exe'), [projectFile, origin], { windowsHide: true, env: childEnv })
   const ended = new Promise((resolve, reject) => {
     helper.once('error', reject)
     helper.once('close', resolve)
@@ -98,8 +101,13 @@ async function withNativeProject(callback) {
       }),
     ])
     const result = callback(token)
-    for (const name of ['lab-library.cirlib', 'schematic.cirsch']) {
-      assert.deepEqual(readFileSync(join(directory, name)), readFileSync(join(directory, 'native-and.restored', name)))
+    if (standard) {
+      const reference = readFileSync(join(install, 'resources/native-catalog/cirnet-standard.cirlib'))
+      assert.deepEqual(readFileSync(join(directory, 'cirnet-standard.cirlib')), reference)
+    } else {
+      for (const name of ['lab-library.cirlib', 'schematic.cirsch']) {
+        assert.deepEqual(readFileSync(join(directory, name)), readFileSync(join(directory, 'native-and.restored', name)))
+      }
     }
     return result
   } finally {
@@ -109,6 +117,24 @@ async function withNativeProject(callback) {
     try { assert.equal(await ended, 0, 'Native Project Manager helper did not exit cleanly') }
     finally { clearTimeout(stop) }
   }
+}
+
+function browserNativeMount(token) {
+  assert.match(token, /^[a-f0-9]{64}$/)
+  const web = JSON.parse(readFileSync(join(install, 'web/interface-artifact.json')))
+  const result = spawnSync(process.execPath, [join(browserRoot, 'scripts/e2e.mjs'),
+    'test-packaged', '--forbid-only', 'e2e/lab/native-mount.spec.ts'], {
+    cwd: browserRoot, encoding: 'utf8', windowsHide: true, timeout: 180000,
+    env: { ...process.env, CIRNET_E2E_API_TARGET: origin, CIRNET_E2E_BROWSER_CACHE: browserCache,
+      CIRNET_E2E_STATIC_FINGERPRINT: web.sourceFingerprint, CIRNET_E2E_NATIVE_PROJECT_TOKEN: token,
+      CIRNET_E2E_STANDARD_CATALOG: 'selected' },
+  })
+  assert.ifError(result.error)
+  const transcript = (result.stdout + result.stderr).replaceAll(token, '[test token]')
+  writeFileSync(join(session, 'browser-native-mount.log'), transcript)
+  assert.equal(result.status, 0, transcript)
+  assert.match(transcript, /^\s*1 passed\b/m)
+  results.push({ action: 'BrowserNativeMount', exit: 0 })
 }
 
 function browserVirtualRun(nativeToken) {
@@ -364,16 +390,23 @@ await withInstance(data, async supervisor => {
   const openapi = await (await request('/openapi.json', 200)).json()
   assert.equal(openapi.info.version, manifest.version)
   assert(!Object.hasOwn(openapi.paths, '/api/assignments'))
-  assert(openapi.paths['/api/v2/assignments'].get)
+  assert(!Object.hasOwn(openapi.paths, '/api/v2/assignments'))
+  assert(openapi.paths['/api/v3/assignments'].get)
   await request('/api/projects', 401)
   const headers = await login()
-  await request('/api/v2/circuits/validate', 422, {method: 'POST', headers, body: '{"schema_version":"1.0"}'})
-  const deniedDev = await request('/api/v2/circuits/validate', 403, {
-    method: 'POST', headers: { ...headers, Origin: devOrigin }, body: '{"schema_version":"1.0"}',
+  for (const version of ['1.0', '1.1', '1.2']) {
+    await request('/api/v3/circuits/validate', 422, {
+      method: 'POST', headers,
+      body: JSON.stringify({ schema_version: version, circuit_id: 'retired-graph', modules: [], connections: [] }),
+    })
+  }
+  const deniedDev = await request('/api/v3/circuits/validate', 403, {
+    method: 'POST', headers: { ...headers, Origin: devOrigin }, body: JSON.stringify(savedGraph),
   })
   assert.equal((await deniedDev.json()).code, 'ORIGIN_REJECTED')
   await request('/api/assignments', 404, { headers })
-  await request('/api/v2/assignments', 200, { headers })
+  await request('/api/v2/assignments', 404, { headers })
+  await request('/api/v3/assignments', 200, { headers })
   await request('/api/projects', 401, { headers: { Cookie: headers.Cookie.replace('cirnet_session=', 'netcircuit_session=') } })
   const { 'X-CIRNET-CSRF': csrf, ...withoutCsrf } = headers
   await request('/api/projects', 403, {
@@ -387,17 +420,27 @@ await withInstance(data, async supervisor => {
   })).json()
   assert.equal(project.name, 'Packaged native smoke')
   assert.match(await (await request(`/projects/${project.project_id}`, 200)).text(), /<script/)
-  document = await (await request(`/api/v2/projects/${project.project_id}/circuits`, 201, {
-    method: 'POST', headers, body: JSON.stringify({ name: savedGraph.metadata.name, graph: savedGraph }),
+  document = await (await request(`/api/v3/projects/${project.project_id}/circuits`, 201, {
+    method: 'POST', headers, body: JSON.stringify({ name: savedName, graph: savedGraph }),
   })).json()
   assert.equal(document.revision, 1)
   assert.deepEqual(document.graph, savedGraph)
-  assert.deepEqual(await (await request(`/api/v2/circuits/${document.document_id}`, 200, { headers })).json(), document)
+  const circuitPath = `/api/v3/circuits/${document.document_id}`
+  assert.deepEqual(await (await request(circuitPath, 200, { headers })).json(), document)
+  const revision = { base_revision: document.revision, name: savedName + ' revised', graph: savedGraph }
+  document = await (await request(circuitPath, 200, { method: 'PUT', headers, body: JSON.stringify(revision) })).json()
+  assert.equal(document.revision, 2)
+  assert.deepEqual(document.graph, savedGraph)
+  await request(circuitPath, 409, { method: 'PUT', headers, body: JSON.stringify(revision) })
+  assert.deepEqual(await (await request(circuitPath, 200, { headers })).json(), document)
   const documentRoute = `/projects/${project.project_id}/circuits/${document.document_id}`
   assert.match(await (await request(documentRoute, 200)).text(), /<script/)
   const stations = await (await request('/api/stations', 200, { headers })).json()
   assert(JSON.stringify(stations).includes('virtual'))
-  if (browserRoot) capture = await withNativeProject(browserVirtualRun)
+  if (browserRoot) {
+    capture = await withNativeProject(browserVirtualRun)
+    await withNativeProject(browserNativeMount, true)
+  }
   observeProcesses(supervisor, Boolean(browserRoot))
 })
 assert.match(run(install, 'Maintenance', data, ['-DryRun']), /"dry_run":true/)
@@ -414,12 +457,12 @@ for (const observed of [capture, capture?.native].filter(Boolean)) {
 }
 await withInstance(restored, async supervisor => {
   const headers = await login()
-  await request('/api/v2/circuits/validate', 422, {
+  await request('/api/v3/circuits/validate', 422, {
     method: 'POST', headers: { ...headers, Origin: devOrigin }, body: '{"schema_version":"1.0"}',
   })
   const persisted = await (await request(`/api/projects/${project.project_id}`, 200, { headers })).json()
   assert.equal(persisted.name, project.name)
-  assert.deepEqual(await (await request(`/api/v2/circuits/${document.document_id}`, 200, { headers })).json(), document)
+  assert.deepEqual(await (await request(`/api/v3/circuits/${document.document_id}`, 200, { headers })).json(), document)
   observeProcesses(supervisor, false)
 }, ['-DevPort', devPort])
 writeFileSync(join(session, 'result.json'), JSON.stringify({

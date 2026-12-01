@@ -150,6 +150,8 @@ for (const [name, exe] of Object.entries(executables)) {
   if (name !== 'cirnet-contracts') copy(exe, `bin/${name}.exe`)
 }
 copyTree(web, 'web')
+copy(join(session, 'native-catalog', 'cirnet-standard.cirlib'), 'resources/native-catalog/cirnet-standard.cirlib')
+copy(join(session, 'native-catalog', 'cirnet-standard-bindings.json'), 'resources/native-catalog/cirnet-standard-bindings.json')
 copy(sourcePath('remote', 'deployment', 'windows-native', 'cirnet-native.ps1'), 'cirnet-native.ps1')
 copy(contractReceipt, 'receipts/contracts-native.json')
 copy(sdkReceipt, 'receipts/contracts-sdk.json')

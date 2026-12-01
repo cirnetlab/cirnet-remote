@@ -4,9 +4,21 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, path::Path};
 pub const SHA256: &str = "dc39c874386eba2b58f8b5c631cbee0d63ded86cf287aea63f54e4a237ff8f08";
 const VIRTUAL_DIGITAL_SHA256: &str =
+    "44a04300c5d893422cbf5b295dfdbf0908b39ed9afeb49aa4e0295056a143f14";
+const PRE_ASSIGNMENT_VIRTUAL_DIGITAL_SHA256: &str =
     "c70af95fddc25150e5e68acf22b958c0864bb637f12cf9f92ae94d80d469d3fd";
 const PHYSICAL_PREVIEW_SHA256: &str =
     "953d8d58fc1386a6f671fab34b59e5d4252bb3d70a606648bb1a6b8caa1511f9";
+const ASSIGNMENTS_SHA256: &str = "f65cf8c313020c185f983eea1bcb34240a281efc8ecae0a596e86128a9e9a235";
+const ASSIGNMENT_OPERATIONS: &[&str] = &[
+    "listAssignmentDocumentsV3",
+    "createAssignmentDocumentV3",
+    "getAssignmentDocumentV3",
+    "saveAssignmentDocumentV3",
+    "publishAssignmentDocumentV3",
+    "listAssignmentsV3",
+    "getAssignmentV3",
+];
 const VIRTUAL_OPERATIONS: &[&str] = &[
     "validateVirtualCircuit",
     "listVirtualCircuits",
@@ -31,6 +43,13 @@ const RETIRED_OPERATIONS: &[&str] = &[
     "getAssignmentDocument",
     "saveAssignmentDocument",
     "publishAssignmentDocument",
+    "listAssignmentsV2",
+    "getAssignmentV2",
+    "listAssignmentDocumentsV2",
+    "createAssignmentDocumentV2",
+    "getAssignmentDocumentV2",
+    "saveAssignmentDocumentV2",
+    "publishAssignmentDocumentV2",
     "createExperiment",
     "getExperimentDocumentReference",
 ];
@@ -78,10 +97,13 @@ pub fn load(root: &Path, implemented: &[&str]) -> Result<Vec<u8>, String> {
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorEnvelope"}}}
     }));
     let virtual_profile = root.join("contracts/api/virtual-digital.openapi.json");
+    let mut canonical_assignments = false;
     let mut implemented = match std::fs::read(&virtual_profile) {
         Ok(bytes) => {
-            if format!("{:x}", Sha256::digest(&bytes)) != VIRTUAL_DIGITAL_SHA256 {
-                return Err("Virtual Digital OpenAPI handoff digest mismatch".into());
+            match format!("{:x}", Sha256::digest(&bytes)).as_str() {
+                VIRTUAL_DIGITAL_SHA256 => canonical_assignments = true,
+                PRE_ASSIGNMENT_VIRTUAL_DIGITAL_SHA256 => {}
+                _ => return Err("Virtual Digital OpenAPI handoff digest mismatch".into()),
             }
             let profile: Value = serde_json::from_slice(&bytes)
                 .map_err(|_| "Virtual Digital OpenAPI handoff invalid")?;
@@ -110,6 +132,19 @@ pub fn load(root: &Path, implemented: &[&str]) -> Result<Vec<u8>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return Err("Canonical preview OpenAPI handoff unavailable".into()),
     }
+    match std::fs::read(root.join("contracts/api/canonical-assignments.openapi.json")) {
+        Ok(bytes)
+            if canonical_assignments
+                && format!("{:x}", Sha256::digest(&bytes)) == ASSIGNMENTS_SHA256 =>
+        {
+            let profile: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| "Canonical Assignment OpenAPI handoff invalid")?;
+            merge_virtual_profile(&mut value, &profile)?;
+            implemented.extend_from_slice(ASSIGNMENT_OPERATIONS);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !canonical_assignments => {}
+        _ => return Err("Canonical Assignment handoff differs from the reviewed profile".into()),
+    }
     check_inventory(&value, &implemented)?;
     serde_json::to_vec(&value).map_err(|_| "OpenAPI serialization failed".into())
 }
@@ -134,7 +169,7 @@ fn merge_virtual_profile(document: &mut Value, profile: &Value) -> Result<(), St
     }
     Ok(())
 }
-fn check_inventory(document: &Value, implemented: &[&str]) -> Result<(), String> {
+pub fn operation_ids(document: &Value) -> Result<BTreeSet<&str>, String> {
     let mut exported = BTreeSet::new();
     let paths = document["paths"]
         .as_object()
@@ -149,6 +184,11 @@ fn check_inventory(document: &Value, implemented: &[&str]) -> Result<(), String>
             }
         }
     }
+    Ok(exported)
+}
+
+fn check_inventory(document: &Value, implemented: &[&str]) -> Result<(), String> {
+    let exported = operation_ids(document)?;
     let registered: BTreeSet<_> = implemented.iter().copied().collect();
     if registered.len() != implemented.len() || registered != exported {
         return Err("OpenAPI and implemented route inventories differ".into());

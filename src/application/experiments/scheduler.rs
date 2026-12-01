@@ -53,7 +53,7 @@ impl ExperimentManager {
             if length >= MAX_QUEUE {
                 return Err(ApiError::new("QUEUE_FULL", 429));
             }
-            let snapshot = self.assignment_snapshot(&row).await?;
+            self.assignment_snapshot(&row)?;
             let sequence = state.sequence.checked_add(1).ok_or_else(internal)?;
             let payload = transition(
                 &row.payload,
@@ -62,8 +62,6 @@ impl ExperimentManager {
                     "_queue_sequence": sequence, "queue_position": length + 1,
                     "_run_request_id": request_id, "_run_operation_key": operation_key,
                     "_control_session_id": context.session_id, "_control_client_id": client_id,
-                    "_assignment_snapshot": snapshot,
-                    "_snapshot_provenance": row.payload["_snapshot_provenance"].as_str().unwrap_or("legacy_admission"),
                 }),
             )?;
             let mut tx = self.0.repo.begin().await.map_err(runtime_error)?;

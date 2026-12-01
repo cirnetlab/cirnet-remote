@@ -16,6 +16,8 @@ use crate::error::ApiError;
 
 const MAX_REVISION: i64 = 9_007_199_254_740_991;
 const MAX_DEFINITION_BYTES: usize = 2_000_000;
+const DEFINITION_VERSION: &str = "3.0";
+const GRAPH_VERSION: &str = "1.3";
 const HEAD_COLUMNS: &str = "CAST(d.sequence AS BIGINT) AS sequence, d.assignment_id, a.owner_id,
     d.revision, d.published_revision, a.published, a.feedback_policy, d.created_at, d.updated_at";
 const HEAD_JOIN: &str =
@@ -52,7 +54,6 @@ struct ListedHead {
     #[sqlx(flatten)]
     head: Head,
     title: Option<String>,
-    definition_version: Option<String>,
     graph_version: Option<String>,
 }
 
@@ -93,7 +94,6 @@ impl<'a> Actor<'a> {
 enum Change {
     Save,
     Publish,
-    LegacyPublish,
 }
 
 impl Change {
@@ -101,13 +101,10 @@ impl Change {
         !matches!(self, Self::Save)
     }
 
-    fn contract(self, v2: bool) -> &'static str {
-        match (self, v2) {
-            (Self::Save, false) => "AssignmentAuthoringSave",
-            (Self::Save, true) => "AssignmentAuthoringSaveV2",
-            (Self::Publish, false) => "AssignmentAuthoringPublication",
-            (Self::Publish, true) => "AssignmentAuthoringPublicationV2",
-            (Self::LegacyPublish, _) => "AssignmentPublication",
+    fn contract(self) -> &'static str {
+        match self {
+            Self::Save => "AssignmentAuthoringSaveV3",
+            Self::Publish => "AssignmentAuthoringPublicationV3",
         }
     }
 }
@@ -125,14 +122,11 @@ impl AssignmentService {
         &self,
         context: &SessionContext,
         definition: &Value,
-        v2: bool,
     ) -> Result<Value, ApiError> {
-        let contract = if v2 {
-            "AssignmentAuthoringCreateV2"
-        } else {
-            "AssignmentAuthoringCreate"
-        };
-        let value = self.request(contract, &json!({"definition": definition}))?;
+        let value = self.request(
+            "AssignmentAuthoringCreateV3",
+            &json!({"definition": definition}),
+        )?;
         let definition = &value["definition"];
         let id = required_text(definition, "assignment_id")?;
         let time = now()?;
@@ -171,25 +165,14 @@ impl AssignmentService {
         .map_err(internal)?;
         audit(&mut tx, actor.principal, "ASSIGNMENT_CREATED", id).await?;
         let row = head(&mut tx, id, false).await?;
-        let result = document(&mut tx, &row, v2).await?;
+        let result = document(&mut tx, &row).await?;
         finish(tx, result).await
-    }
-
-    pub async fn legacy_create(
-        &self,
-        context: &SessionContext,
-        definition: &Value,
-    ) -> Result<Value, ApiError> {
-        let created = self.create(context, definition, false).await?;
-        self.legacy_view(context, required_text(&created, "assignment_id")?, false)
-            .await
     }
 
     pub async fn get_document(
         &self,
         context: &SessionContext,
         id: &str,
-        v2: bool,
     ) -> Result<Value, ApiError> {
         let (mut tx, current) = self.begin_actor(context, true).await?;
         let actor = Actor::from_context(&current)?;
@@ -198,7 +181,7 @@ impl AssignmentService {
             return Err(forbidden());
         }
         admin_audit(&mut tx, actor, &row, "ASSIGNMENT_ADMIN_READ").await?;
-        let result = document(&mut tx, &row, v2).await?;
+        let result = document(&mut tx, &row).await?;
         finish(tx, result).await
     }
 
@@ -207,7 +190,6 @@ impl AssignmentService {
         context: &SessionContext,
         limit: usize,
         cursor: Option<&str>,
-        v2: bool,
     ) -> Result<Value, ApiError> {
         if !(1..=100).contains(&limit) {
             return Err(ApiError::new("INVALID_PAGE_LIMIT", 422));
@@ -215,20 +197,22 @@ impl AssignmentService {
         let (mut tx, current) = self.begin_actor(context, true).await?;
         let actor = Actor::from_context(&current)?;
         let after = decode_cursor(cursor, actor.principal)?;
-        let fields = match &tx.inner {
-            Tx::Postgres(_) => "
-                r.definition->>'title' AS title,
-                r.definition->>'schema_version' AS definition_version,
-                r.definition->'reference_design_graph'->>'schema_version' AS graph_version",
-            Tx::Sqlite(_) => "
-                json_extract(r.definition, '$.title') AS title,
-                json_extract(r.definition, '$.schema_version') AS definition_version,
-                json_extract(r.definition, '$.reference_design_graph.schema_version') AS graph_version",
+        let (title, version, graph) = match &tx.inner {
+            Tx::Postgres(_) => (
+                "r.definition->>'title'",
+                "r.definition->>'schema_version'",
+                "r.definition->'reference_design_graph'->>'schema_version'",
+            ),
+            Tx::Sqlite(_) => (
+                "json_extract(r.definition, '$.title')",
+                "json_extract(r.definition, '$.schema_version')",
+                "json_extract(r.definition, '$.reference_design_graph.schema_version')",
+            ),
         };
         let sql = format!(
-            "SELECT {HEAD_COLUMNS}, {fields} {HEAD_JOIN}
+            "SELECT {HEAD_COLUMNS}, {title} AS title, {graph} AS graph_version {HEAD_JOIN}
              JOIN assignment_revisions r ON r.assignment_id = d.assignment_id AND r.revision = d.revision
-             WHERE d.sequence > $1 AND ($2 OR a.owner_id = $3)
+             WHERE d.sequence > $1 AND ($2 OR a.owner_id = $3) AND ({version}) = '{DEFINITION_VERSION}'
              ORDER BY d.sequence LIMIT $4"
         );
         let rows: Vec<ListedHead> = tx_query!(
@@ -246,19 +230,16 @@ impl AssignmentService {
             .then(|| encode_cursor(actor.principal, rows[limit - 1].head.sequence));
         let mut items = Vec::with_capacity(rows.len().min(limit));
         for row in rows.into_iter().take(limit) {
-            if !v2 {
-                require_legacy_version(
-                    row.definition_version.as_deref(),
-                    row.graph_version.as_deref(),
-                )?;
+            if !canonical_graph_version(row.graph_version.as_deref()) {
+                return Err(unsupported_version());
             }
             let title = row.title.as_deref().ok_or_else(response_mismatch)?;
             admin_audit(&mut tx, actor, &row.head, "ASSIGNMENT_ADMIN_READ").await?;
-            items.push(summary(&row.head, title, v2));
+            items.push(summary(&row.head, title));
         }
         finish(
             tx,
-            json!({"schema_version": version(v2), "items": items, "next_cursor": cursor}),
+            json!({"schema_version": DEFINITION_VERSION, "items": items, "next_cursor": cursor}),
         )
         .await
     }
@@ -268,9 +249,8 @@ impl AssignmentService {
         context: &SessionContext,
         id: &str,
         payload: &Value,
-        v2: bool,
     ) -> Result<Value, ApiError> {
-        self.replace(context, id, payload, Change::Save, v2).await
+        self.replace(context, id, payload, Change::Save).await
     }
 
     pub async fn publish(
@@ -278,21 +258,8 @@ impl AssignmentService {
         context: &SessionContext,
         id: &str,
         payload: &Value,
-        v2: bool,
     ) -> Result<Value, ApiError> {
-        self.replace(context, id, payload, Change::Publish, v2)
-            .await
-    }
-
-    pub async fn legacy_publish(
-        &self,
-        context: &SessionContext,
-        id: &str,
-        payload: &Value,
-    ) -> Result<Value, ApiError> {
-        self.replace(context, id, payload, Change::LegacyPublish, false)
-            .await?;
-        self.legacy_view(context, id, false).await
+        self.replace(context, id, payload, Change::Publish).await
     }
 
     async fn replace(
@@ -301,9 +268,8 @@ impl AssignmentService {
         id: &str,
         payload: &Value,
         change: Change,
-        v2: bool,
     ) -> Result<Value, ApiError> {
-        let value = self.request(change.contract(v2), payload)?;
+        let value = self.request(change.contract(), payload)?;
         if !change.publication() && value["definition"]["assignment_id"].as_str() != Some(id) {
             return Err(ApiError::new("ASSIGNMENT_ID_MISMATCH", 422));
         }
@@ -313,20 +279,10 @@ impl AssignmentService {
         if !actor.is_author(&old) {
             return Err(forbidden());
         }
-        let existing = if !v2 || change.publication() {
-            Some(definition(&mut tx, id, old.revision).await?)
-        } else {
-            None
-        };
-        if !v2 {
-            require_legacy(existing.as_ref().ok_or_else(response_mismatch)?)?;
-        }
-        let base = if matches!(change, Change::LegacyPublish) {
-            old.revision
-        } else {
-            crate::numeric::bounded_integer(&value["base_revision"], 1, MAX_REVISION)
-                .ok_or_else(|| ApiError::new("INVALID_CONTRACT", 422))?
-        };
+        let existing = definition(&mut tx, id, old.revision).await?;
+        require_canonical_definition(&existing)?;
+        let base = crate::numeric::bounded_integer(&value["base_revision"], 1, MAX_REVISION)
+            .ok_or_else(|| ApiError::new("INVALID_CONTRACT", 422))?;
         if base != old.revision {
             return Err(revision_conflict(old.revision));
         }
@@ -337,7 +293,7 @@ impl AssignmentService {
         let time = now()?;
         let published = value.get("published").and_then(Value::as_bool);
         let definition = if change.publication() {
-            existing.as_ref().ok_or_else(response_mismatch)?
+            &existing
         } else {
             &value["definition"]
         };
@@ -383,34 +339,40 @@ impl AssignmentService {
         audit(&mut tx, actor.principal, action, id).await?;
         admin_audit(&mut tx, actor, &old, admin_action).await?;
         let updated = head(&mut tx, id, false).await?;
-        let result = document(&mut tx, &updated, v2).await?;
+        let result = document(&mut tx, &updated).await?;
         finish(tx, result).await
     }
 
-    pub async fn legacy_view(
+    pub async fn get_disclosed(
         &self,
         context: &SessionContext,
         id: &str,
-        v2: bool,
     ) -> Result<Value, ApiError> {
         let (mut tx, current) = self.begin_actor(context, false).await?;
         let actor = Actor::from_context(&current)?;
         let row = head(&mut tx, id, false).await?;
-        let result = legacy_value(&mut tx, actor, &row, v2).await?;
+        let revision = actor.selected_revision(&row).ok_or_else(forbidden)?;
+        let value = definition(&mut tx, id, revision).await?;
+        require_canonical_definition(&value)?;
+        let result = assignment_view(&mut tx, actor, &row, value).await?;
         finish(tx, result).await
     }
 
-    pub async fn legacy_list(&self, context: &SessionContext, v2: bool) -> Result<Value, ApiError> {
+    pub async fn list_disclosed(&self, context: &SessionContext) -> Result<Value, ApiError> {
         let (mut tx, current) = self.begin_actor(context, false).await?;
         let actor = Actor::from_context(&current)?;
         let sql = format!("SELECT {HEAD_COLUMNS} {HEAD_JOIN} ORDER BY d.assignment_id");
         let rows: Vec<Head> = tx_query!(&mut tx, query_as, fetch_all, &sql).map_err(internal)?;
         let mut result = Vec::new();
-        for row in rows
-            .iter()
-            .filter(|row| actor.selected_revision(row).is_some())
-        {
-            result.push(legacy_value(&mut tx, actor, row, v2).await?);
+        for row in &rows {
+            if let Some(revision) = actor.selected_revision(row) {
+                let value = definition(&mut tx, &row.assignment_id, revision).await?;
+                if value["schema_version"] != DEFINITION_VERSION {
+                    continue;
+                }
+                require_canonical_definition(&value)?;
+                result.push(assignment_view(&mut tx, actor, row, value).await?);
+            }
         }
         finish(tx, Value::Array(result)).await
     }
@@ -581,9 +543,9 @@ async fn admin_audit(
     Ok(())
 }
 
-fn summary(head: &Head, title: &str, v2: bool) -> Value {
+fn summary(head: &Head, title: &str) -> Value {
     json!({
-        "schema_version": version(v2),
+        "schema_version": DEFINITION_VERSION,
         "assignment_id": head.assignment_id, "owner_id": head.owner_id,
         "revision": head.revision, "published_revision": head.published_revision,
         "published": head.published, "feedback_policy": head.feedback_policy,
@@ -591,28 +553,21 @@ fn summary(head: &Head, title: &str, v2: bool) -> Value {
     })
 }
 
-async fn document(tx: &mut WriteTx, head: &Head, v2: bool) -> Result<Value, ApiError> {
+async fn document(tx: &mut WriteTx, head: &Head) -> Result<Value, ApiError> {
     let definition = definition(tx, &head.assignment_id, head.revision).await?;
-    if !v2 {
-        require_legacy(&definition)?;
-    }
-    let mut result = summary(head, required_text(&definition, "title")?, v2);
+    require_canonical_definition(&definition)?;
+    let mut result = summary(head, required_text(&definition, "title")?);
     result["definition"] = definition;
     Ok(result)
 }
 
-async fn legacy_value(
+async fn assignment_view(
     tx: &mut WriteTx,
     actor: Actor<'_>,
     head: &Head,
-    v2: bool,
+    value: Value,
 ) -> Result<Value, ApiError> {
-    let revision = actor.selected_revision(head).ok_or_else(forbidden)?;
     admin_audit(tx, actor, head, "ASSIGNMENT_ADMIN_READ").await?;
-    let value = definition(tx, &head.assignment_id, revision).await?;
-    if !v2 {
-        require_legacy(&value)?;
-    }
     if actor.is_author(head) {
         let Value::Object(mut full) = value else {
             return Err(response_mismatch());
@@ -661,23 +616,6 @@ async fn legacy_value(
     Ok(Value::Object(public))
 }
 
-fn require_legacy(definition: &Value) -> Result<(), ApiError> {
-    require_legacy_version(
-        definition.get("schema_version").and_then(Value::as_str),
-        definition
-            .pointer("/reference_design_graph/schema_version")
-            .and_then(Value::as_str),
-    )
-}
-
-fn require_legacy_version(definition: Option<&str>, graph: Option<&str>) -> Result<(), ApiError> {
-    if definition != Some("1.0") || graph == Some("1.2") {
-        Err(ApiError::new("UNSUPPORTED_DOCUMENT_VERSION", 422))
-    } else {
-        Ok(())
-    }
-}
-
 fn decode_cursor(cursor: Option<&str>, principal: &str) -> Result<i64, ApiError> {
     let Some(cursor) = cursor else { return Ok(0) };
     let invalid = || ApiError::new("INVALID_CURSOR", 422);
@@ -714,8 +652,25 @@ fn required_text<'a>(value: &'a Value, name: &str) -> Result<&'a str, ApiError> 
         .ok_or_else(response_mismatch)
 }
 
-fn version(v2: bool) -> &'static str {
-    if v2 { "2.0" } else { "1.0" }
+fn canonical_graph_version(version: Option<&str>) -> bool {
+    version.is_none_or(|version| version == GRAPH_VERSION)
+}
+
+fn require_canonical_definition(definition: &Value) -> Result<(), ApiError> {
+    if definition["schema_version"] != DEFINITION_VERSION
+        || !canonical_graph_version(
+            definition
+                .pointer("/reference_design_graph/schema_version")
+                .and_then(Value::as_str),
+        )
+    {
+        return Err(unsupported_version());
+    }
+    Ok(())
+}
+
+fn unsupported_version() -> ApiError {
+    ApiError::new("UNSUPPORTED_DOCUMENT_VERSION", 422)
 }
 
 fn revision_conflict(revision: i64) -> ApiError {

@@ -301,14 +301,15 @@ impl ExperimentManager {
         );
     }
 
-    async fn assignment_snapshot(&self, row: &ExperimentRow) -> Result<Value, ApiError> {
-        if let Some(snapshot) = row.payload.get("_assignment_snapshot") {
-            return Ok(snapshot.clone());
-        }
+    fn assignment_snapshot(&self, row: &ExperimentRow) -> Result<Value, ApiError> {
         let Some(id) = row.payload["assignment_id"].as_str() else {
             return Ok(Value::Null);
         };
-        self.0.assignments.legacy_assignment_definition(id).await
+        let snapshot = &row.payload["_assignment_snapshot"];
+        if snapshot["schema_version"] == "3.0" && snapshot["assignment_id"].as_str() == Some(id) {
+            return Ok(snapshot.clone());
+        }
+        Err(ApiError::new("UNSUPPORTED_DOCUMENT_VERSION", 422))
     }
 
     async fn save(

@@ -35,6 +35,7 @@ async fn main() {
 async fn run() -> Result<(), String> {
     let mut listen = "127.0.0.1:8000".to_string();
     let (mut stdin_shutdown, mut migrate, mut export_openapi) = (false, false, false);
+    let mut route_inventory = false;
     let (mut check, mut maintenance, mut dry_run) = (false, false, false);
     let mut check_hardware = false;
     let mut limit = None;
@@ -68,13 +69,7 @@ async fn run() -> Result<(), String> {
             "--export-openapi" => export_openapi = true,
             "--listen" => listen = arguments.next().ok_or("Missing --listen value")?,
             "--exit-on-stdin-eof" => stdin_shutdown = true,
-            "--route-inventory" => {
-                println!(
-                    "{}",
-                    serde_json::to_string(http_api::IMPLEMENTED_OPERATIONS).unwrap()
-                );
-                return Ok(());
-            }
+            "--route-inventory" => route_inventory = true,
             "--version" => {
                 println!("cirnet-remote {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
@@ -98,6 +93,7 @@ async fn run() -> Result<(), String> {
         check,
         check_hardware,
         export_openapi,
+        route_inventory,
         admin.is_some(),
         maintenance,
     ]
@@ -173,6 +169,13 @@ async fn run() -> Result<(), String> {
         std::io::stdout()
             .write_all(&openapi)
             .map_err(|_| "OpenAPI output failed")?;
+        return Ok(());
+    }
+    if route_inventory {
+        let document = serde_json::from_slice(&openapi).map_err(|_| "OpenAPI inventory failed")?;
+        let operations = cirnet_remote_native::openapi::operation_ids(&document)?;
+        serde_json::to_writer(std::io::stdout().lock(), &operations)
+            .map_err(|_| "OpenAPI inventory output failed")?;
         return Ok(());
     }
     let routes = cirnet_remote_native::openapi::Routes::from_bytes(&openapi)?;
