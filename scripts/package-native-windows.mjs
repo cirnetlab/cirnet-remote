@@ -154,6 +154,8 @@ copy(sourcePath('remote', 'deployment', 'windows-native', 'cirnet-native.ps1'), 
 copy(contractReceipt, 'receipts/contracts-native.json')
 copy(sdkReceipt, 'receipts/contracts-sdk.json')
 copy(selectionPath, 'receipts/source-selection.json')
+const simulatorReuse = join(session, 'simulator-reuse.json')
+if (existsSync(simulatorReuse)) copy(simulatorReuse, 'receipts/simulator-reuse.json')
 copy(openapi, 'receipts/remote-openapi.json')
 copy(nativeCrate, 'extras/contracts-source.crate')
 copy(sdkArchive, `extras/${basename(sdkArchive)}`)

@@ -5,6 +5,8 @@ use std::{collections::BTreeSet, path::Path};
 pub const SHA256: &str = "dc39c874386eba2b58f8b5c631cbee0d63ded86cf287aea63f54e4a237ff8f08";
 const VIRTUAL_DIGITAL_SHA256: &str =
     "c70af95fddc25150e5e68acf22b958c0864bb637f12cf9f92ae94d80d469d3fd";
+const PHYSICAL_PREVIEW_SHA256: &str =
+    "953d8d58fc1386a6f671fab34b59e5d4252bb3d70a606648bb1a6b8caa1511f9";
 const VIRTUAL_OPERATIONS: &[&str] = &[
     "validateVirtualCircuit",
     "listVirtualCircuits",
@@ -76,7 +78,7 @@ pub fn load(root: &Path, implemented: &[&str]) -> Result<Vec<u8>, String> {
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorEnvelope"}}}
     }));
     let virtual_profile = root.join("contracts/api/virtual-digital.openapi.json");
-    let implemented = match std::fs::read(&virtual_profile) {
+    let mut implemented = match std::fs::read(&virtual_profile) {
         Ok(bytes) => {
             if format!("{:x}", Sha256::digest(&bytes)) != VIRTUAL_DIGITAL_SHA256 {
                 return Err("Virtual Digital OpenAPI handoff digest mismatch".into());
@@ -89,6 +91,25 @@ pub fn load(root: &Path, implemented: &[&str]) -> Result<Vec<u8>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => implemented.to_vec(),
         Err(_) => return Err("Virtual Digital OpenAPI handoff unavailable".into()),
     };
+    let preview_profile = root.join("contracts/api/canonical-physical-preview.openapi.json");
+    match std::fs::read(preview_profile) {
+        Ok(bytes) => {
+            if !implemented.contains(&"validateVirtualCircuit")
+                || format!("{:x}", Sha256::digest(&bytes)) != PHYSICAL_PREVIEW_SHA256
+            {
+                return Err(
+                    "Canonical preview handoff or prerequisite differs from the reviewed profile"
+                        .into(),
+                );
+            }
+            let profile: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| "Canonical preview OpenAPI handoff invalid")?;
+            merge_virtual_profile(&mut value, &profile)?;
+            implemented.push("previewVirtualCircuit");
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("Canonical preview OpenAPI handoff unavailable".into()),
+    }
     check_inventory(&value, &implemented)?;
     serde_json::to_vec(&value).map_err(|_| "OpenAPI serialization failed".into())
 }
@@ -152,6 +173,25 @@ mod tests {
         let duplicate =
             json!({"paths":{"/one":{"get":{"operationId":"same"},"post":{"operationId":"same"}}}});
         assert!(check_inventory(&duplicate, &["same"]).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires the evolving Contracts candidate with canonical physical preview"]
+    fn physical_preview_handoff_uses_only_the_canonical_graph() {
+        let root = std::path::PathBuf::from(std::env::var_os("CIRNET_CONTRACTS_ROOT").unwrap());
+        let profile: Value =
+            serde_json::from_slice(&load(&root, crate::http_api::IMPLEMENTED_OPERATIONS).unwrap())
+                .unwrap();
+        let preview = &profile["paths"]["/api/v3/circuits/physical-preview"]["post"];
+        assert_eq!(preview["operationId"], "previewVirtualCircuit");
+        assert_eq!(
+            preview["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/CircuitGraphV13"
+        );
+        assert_eq!(
+            preview["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+            "#/components/schemas/PhysicalPreviewResult"
+        );
     }
 }
 

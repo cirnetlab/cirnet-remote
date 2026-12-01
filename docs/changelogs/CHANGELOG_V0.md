@@ -6,6 +6,8 @@
 
 ### Added
 
+- Serve canonical CircuitGraph 1.3 physical preview with the reviewed Contracts handoff and the existing Hardware simulation result.
+
 - Serve the Virtual Digital HTTP profile when the selected Contracts resources include its verified handoff. Store CircuitGraph 1.3 in owner-scoped circuit revisions and create virtual experiments from an exact revision.
 
 ### Changed

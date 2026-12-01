@@ -6,6 +6,14 @@
 
 `CircuitGraph` is the logical `DesignGraph`. The selected Contracts `0.1.2` carries separate schemas for `schema_version` 1.0, 1.1 and additive 1.2. Legacy circuit validation accepts 1.0 and 1.1. `POST /api/v2/circuits/validate` and `POST /api/v2/circuits/physical-preview` accept 1.0, 1.1 and 1.2. Physical preview is simulation with `provenance: simulation_preview`. It covers educational DC and digital models within their execution envelope. [Circuit schemas](https://github.com/cirnetlab/cirnet-contracts/tree/524cc7a5e2e65f39077feefe70c7fb2ae3a773d6/contracts/circuit-schema) · [Versioned route registrations](https://github.com/cirnetlab/cirnet-remote/blob/df11ba3f53e33bf119217c396343b0bae1149faa/migration/python-reference/services/api/app/api/placement.py)
 
+When the selected Contracts artifact includes the reviewed canonical preview
+handoff, `POST /api/v3/circuits/physical-preview` accepts CircuitGraph 1.3 and
+returns the same `PhysicalPreviewResult`. It requires the existing session,
+trusted origin and CSRF checks. Hardware resolves explicit board nodes,
+component attachments and station-selected models. The response describes a
+C++ simulation. Physical acquisition and energization retain their
+independent authorization and safety gates.
+
 | Graph version | Placement and persistence |
 | --- | --- |
 | 1.0 | Logical source and destination endpoint strings with their original interpretation |

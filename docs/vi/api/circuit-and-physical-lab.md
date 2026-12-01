@@ -6,6 +6,13 @@
 
 `CircuitGraph` là `DesignGraph` logic. Contracts `0.1.2` đã chọn có schema riêng cho `schema_version` 1.0, 1.1 và 1.2 bổ sung. Thao tác kiểm tra mạch cũ chấp nhận 1.0 và 1.1. `POST /api/v2/circuits/validate` và `POST /api/v2/circuits/physical-preview` chấp nhận 1.0, 1.1 và 1.2. Xem trước mạch vật lý là mô phỏng, có `provenance: simulation_preview`. Mô phỏng dùng các mô hình DC và số phục vụ học tập trong phạm vi thực thi được hỗ trợ. [Schema mạch](https://github.com/cirnetlab/cirnet-contracts/tree/524cc7a5e2e65f39077feefe70c7fb2ae3a773d6/contracts/circuit-schema) · [Đăng ký route theo phiên bản](https://github.com/cirnetlab/cirnet-remote/blob/df11ba3f53e33bf119217c396343b0bae1149faa/migration/python-reference/services/api/app/api/placement.py)
 
+Khi gói Contracts đã chọn có handoff canonical preview được kiểm tra,
+`POST /api/v3/circuits/physical-preview` nhận CircuitGraph 1.3 và trả
+`PhysicalPreviewResult` hiện có. Thao tác dùng các bước kiểm tra phiên,
+origin và CSRF hiện hành. Hardware phân giải node board, đầu nối linh kiện
+và mô hình đã chọn ở trạm. Kết quả mô tả mô phỏng C++. Thu đo và cấp điện
+trên trạm vật lý vẫn theo quyền điều khiển và tiêu chí an toàn riêng.
+
 | Phiên bản đồ thị | Đặt và lưu linh kiện |
 | --- | --- |
 | 1.0 | Chuỗi điểm cuối nguồn và đích logic giữ nguyên ý nghĩa ban đầu |

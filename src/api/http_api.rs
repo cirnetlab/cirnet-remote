@@ -467,6 +467,7 @@ async fn dispatch(
             "/api/v2/circuits/validate" => Some((GraphVersion::V2, false)),
             "/api/v3/circuits/validate" => Some((GraphVersion::V3, false)),
             "/api/v2/circuits/physical-preview" => Some((GraphVersion::V2, true)),
+            "/api/v3/circuits/physical-preview" => Some((GraphVersion::V3, true)),
             _ => None,
         };
         if let Some((version, physical)) = operation {
@@ -642,6 +643,7 @@ async fn handle(State(state): State<Arc<AppState>>, mut request: Request) -> Res
                         "/api/v2/circuits/validate"
                             | "/api/v2/circuits/physical-preview"
                             | "/api/v3/circuits/validate"
+                            | "/api/v3/circuits/physical-preview"
                     );
                     if !any_graph
                         && !body.is_empty()

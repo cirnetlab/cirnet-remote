@@ -105,11 +105,19 @@ if ($QualifiedSimulatorCandidate) {
     $manifest = Get-Content -LiteralPath (Join-Path $qualified 'native-manifest.json') -Raw | ConvertFrom-Json -AsHashtable
     $previous = $manifest.repositories[$repoNames[1]]
     $selected = $lockedSources.repositories[$repoNames[1]]
+    $previousSelection = (Get-Content -LiteralPath (Join-Path $qualified 'receipts/source-selection.json') -Raw |
+        ConvertFrom-Json -AsHashtable).repositories[$repoNames[1]]
+    $licensePath = '^(LICENSE|LICENSING\.md|LICENSE-APACHE|LICENSE-GNU-3\.0|LICENSES/(Apache-2\.0|GPL-3\.0)\.txt)$'
+    $previousBuildInputs = @($previousSelection.files | Where-Object { $_.path -cnotmatch $licensePath } |
+        ForEach-Object { "$($_.path) $($_.size) $($_.sha256)" })
+    $selectedBuildInputs = @($selected.files | Where-Object { $_.path -cnotmatch $licensePath } |
+        ForEach-Object { "$($_.path) $($_.size) $($_.sha256)" })
     $msvc = Split-Path -Leaf $env:VCToolsInstallDir.TrimEnd('\', '/')
     $windowsSdk = $env:WindowsSDKVersion.TrimEnd('\', '/')
     $cmake = (cmake.exe --version)[0]
     if ($manifest.version -cne $version -or $previous.dirty -or $selected.dirty -or
-        $previous.baseRevision -cne $selected.baseRevision -or $previous.sourceSha256 -cne $selected.sourceSha256 -or
+        $previous.baseRevision -cne $previousSelection.baseRevision -or $previous.sourceSha256 -cne $previousSelection.sourceSha256 -or
+        ($previousBuildInputs -join "`n") -cne ($selectedBuildInputs -join "`n") -or
         $manifest.toolchain.crt -cne 'static' -or $manifest.toolchain.msvc -cne $msvc -or
         $manifest.toolchain.windowsSdk -cne $windowsSdk -or $manifest.toolchain.cmake -cne $cmake) {
         throw 'The qualified Simulator source or build toolchain differs from this candidate.'
@@ -121,6 +129,12 @@ if ($QualifiedSimulatorCandidate) {
     $worker = Join-Path $simBin 'cirnet-simulator-worker.exe'
     Copy-Item -LiteralPath (Join-Path $qualified $workerPath) -Destination $worker
     if ((Get-Sha $worker) -cne $workerRecord[0].sha256) { throw 'Simulator worker changed during reuse.' }
+    Write-Json (Join-Path $session 'simulator-reuse.json') @{
+        qualifiedManifestSha256 = $QualifiedSimulatorManifestSha256
+        qualifiedRevision = $previous.baseRevision
+        selectedRevision = $selected.baseRevision
+        workerSha256 = $workerRecord[0].sha256
+    }
     Write-Host "Reused verified Simulator worker $($workerRecord[0].sha256)"
 } else {
     $simBuild = Join-Path $session 'sim-build'
