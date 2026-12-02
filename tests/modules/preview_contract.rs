@@ -9,7 +9,10 @@ fn registry() -> Registry {
 }
 
 fn canonical_physical_graph() -> Value {
-    serde_json::from_str(include_str!("../fixtures/assignment-reference-v1.3.json")).unwrap()
+    serde_json::from_str(include_str!(
+        "../fixtures/assignments/assignment-reference-v1.3.json"
+    ))
+    .unwrap()
 }
 
 #[test]

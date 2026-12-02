@@ -2,4 +2,5 @@
 docs/vi/history/archive/prompt-lab-first-r0-r7.md text eol=lf
 
 # Golden corpus hashes describe the exact verified bytes.
-tests/reference/corpus/*.json -text
+tests/fixtures/corpus/*.json -text
+tests/fixtures/database/*/*.zip binary

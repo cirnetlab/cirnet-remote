@@ -24,17 +24,19 @@ python -I -B tests/reference/verify.py
 python -I -B tests/reference/verify.py --postgres-dsn-file <owned-dsn-file>
 ```
 
-Remote stores the verified JSON corpora and database seeding sources under
-`tests/reference`. The fixture runner verifies the corpus hashes, generates
-fresh database sessions, and builds the station RPC test peer from Contracts.
-Source revisions and licensing are documented with the [fixtures](../../../tests/reference/README.md).
+Remote stores verified JSON corpora and database snapshots under
+`tests/fixtures`. The fixture runner verifies their SHA-256 values, restores
+isolated databases, and builds the station RPC test peer from Contracts.
+The [fixture guide](../../../tests/reference/README.md) records provenance and
+the expected migration boundaries. Component CI runs the SQLite lane with
+`--release` to reuse the component build.
 Use `--wheelhouse` with the SHA-256-locked wheels and `--offline-cargo` for an offline run.
-To include the native experiment manager, recovery and Stop checks, supply
+To include physical preview, the native experiment manager, recovery and Stop checks, supply
 `--candidate-manifest` pointing to the unpacked package manifest and
 `--candidate-manifest-sha256` with its separately reviewed digest.
 
-The Contracts allocator owns the generated corpora, SQLite and session
-fixtures, Cargo builds, and logs. `--prepare-only` creates SQLite fixtures and
+The Contracts allocator owns the restored databases, generated RPC peer,
+Cargo builds and logs. `--prepare-only` restores SQLite fixtures and
 records corpus hashes without running Cargo. For PostgreSQL, use a disposable
 server and a file containing its loopback administrator URL in the form
 `postgresql://user:password@127.0.0.1:port/postgres`. The runner creates and

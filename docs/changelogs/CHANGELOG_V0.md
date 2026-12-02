@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Consolidate Remote fixtures by domain, restore frozen database inputs instead of running retired Python implementations, and run canonical graph regressions in component CI.
+- Remove unused editor sample artwork and preserve the historical sources by revision and digest.
 - Use canonical circuit references for Assignment 3.0 and preserve authorized assignment revisions during Virtual Digital execution.
 
 ### Added

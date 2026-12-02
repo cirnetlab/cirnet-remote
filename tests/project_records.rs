@@ -3,7 +3,10 @@ use cirnet_remote_native::{auth, config::Config, db::WriteDb, projects::ProjectS
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 fn graph() -> Value {
-    serde_json::from_str(include_str!("fixtures/assignment-reference-v1.3.json")).unwrap()
+    serde_json::from_str(include_str!(
+        "fixtures/assignments/assignment-reference-v1.3.json"
+    ))
+    .unwrap()
 }
 async fn lifecycle(url: &str, fixture: &Value) {
     let config = Config::from_vars(

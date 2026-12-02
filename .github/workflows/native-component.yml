@@ -46,6 +46,9 @@ jobs:
         with:
           node-version: 26.12.1
           package-manager-cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: 3.14.4
       - name: Allocate an external verification session
         run: |
           $ErrorActionPreference = 'Stop'
@@ -62,6 +65,7 @@ jobs:
           $session = node $allocator --directory (Join-Path $env:RUNNER_TEMP 'cirnet-native')
           if ($LASTEXITCODE -or !$session) { throw 'Artifact session allocation failed.' }
           "CIRNET_ARTIFACTS_SESSION=$session" >> $env:GITHUB_ENV
+          "CIRNET_ARTIFACTS_CONTEXT=$env:CIRNET_ARTIFACTS_CONTEXT" >> $env:GITHUB_ENV
           "CIRNET_CONTRACTS_ROOT=$contracts" >> $env:GITHUB_ENV
           "CARGO_TARGET_DIR=$(Join-Path $session 'target')" >> $env:GITHUB_ENV
       - name: Verify and build the Windows x64 component
@@ -83,7 +87,5 @@ jobs:
       - name: Verify native routes and migrations
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $env:CIRNET_REMOTE_CLI_DIR = Join-Path $env:CIRNET_ARTIFACTS_SESSION 'cli'
-          New-Item -ItemType Directory -Path $env:CIRNET_REMOTE_CLI_DIR | Out-Null
           $env:CARGO_ENCODED_RUSTFLAGS = "-C$([char]31)target-feature=+crt-static"
-          cargo test --locked --release --target x86_64-pc-windows-msvc --test cli -- --ignored
+          python -I -B tests/reference/verify.py --release

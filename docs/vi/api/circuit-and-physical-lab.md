@@ -6,7 +6,7 @@
 
 CircuitGraph 1.3 là định dạng trao đổi của các revision schematic và bản lắp ráp native đã lưu, cùng các thư viện được ghim. Provenance ghi lại manifest và tài nguyên đã dùng để sinh bản chiếu. Việc soạn dự án, chọn thư viện và hoàn tác dùng tài liệu native. Remote lưu bản chiếu mạch theo revision bất biến.
 
-`POST /api/v3/circuits/validate` và `POST /api/v3/circuits/physical-preview` nhận CircuitGraph 1.3. Yêu cầu cần phiên hợp lệ, origin tin cậy và bảo vệ CSRF khi áp dụng. Xem trước trả về `PhysicalPreviewResult` với `provenance: simulation_preview`. Hardware đối chiếu nút trên board, liên kết và mô hình do trạm chọn. Việc thu tín hiệu và cấp nguồn vật lý có các điều kiện cấp quyền và an toàn riêng. [Profile HTTP](../operations/http-profiles.md) · [Schema CircuitGraph 1.3](https://github.com/cirnetlab/cirnet-contracts/blob/phase-03-review/contracts/circuit/circuit-v1.3.schema.json)
+`POST /api/v3/circuits/validate` và `POST /api/v3/circuits/physical-preview` nhận CircuitGraph 1.3. Yêu cầu cần phiên hợp lệ, origin tin cậy và bảo vệ CSRF khi áp dụng. Xem trước trả về `PhysicalPreviewResult` với `provenance: simulation_preview`. Hardware đối chiếu nút trên board, liên kết và mô hình do trạm chọn. Việc thu tín hiệu và cấp nguồn vật lý có các điều kiện cấp quyền và an toàn riêng. [Profile HTTP](http-profiles.md) · [Schema CircuitGraph 1.3](https://github.com/cirnetlab/cirnet-contracts/blob/phase-03-review/contracts/circuit/circuit-v1.3.schema.json)
 
 Schematic native chứa cổng logic và net. Assembly native chứa tham chiếu package chính xác, tiếp điểm board, jumper và liên kết vật lý. Định dạng MemoryImage độc lập giữ phiên bản 1.0.
 

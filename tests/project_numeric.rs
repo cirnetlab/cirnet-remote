@@ -58,8 +58,10 @@ async fn check(backend: &str) {
             "INVALID_CONTRACT"
         );
     }
-    let graph: Value =
-        serde_json::from_str(include_str!("fixtures/assignment-reference-v1.3.json")).unwrap();
+    let graph: Value = serde_json::from_str(include_str!(
+        "fixtures/assignments/assignment-reference-v1.3.json"
+    ))
+    .unwrap();
     let d = service
         .create_circuit(&ctx, id, &json!({"name":"Circuit","graph":graph}))
         .await

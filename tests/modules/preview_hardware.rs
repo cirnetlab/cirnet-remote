@@ -65,8 +65,8 @@ fn checked_artifact(name: &str, expected: &str) -> PathBuf {
 async fn verify_native_station(hardware: PathBuf) {
     let contracts = PathBuf::from(std::env::var_os("CIRNET_CONTRACTS_ROOT").unwrap());
     let registry = cirnet_contracts_native::validation::Registry::load(&contracts).unwrap();
-    let native_bindings =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-model-bindings.json");
+    let native_bindings = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/hardware/native-model-bindings.json");
     let native_bindings_sha256 = format!(
         "{:x}",
         Sha256::digest(std::fs::read(&native_bindings).unwrap())
@@ -95,12 +95,26 @@ async fn verify_native_station(hardware: PathBuf) {
     assert_eq!(physical.hardware_rpc_version, "2.0");
     assert_eq!(physical.physical_execution_slots, 0);
     let graph: serde_json::Value =
-        serde_json::from_str(include_str!("../fixtures/native-switch-v1.3.json")).unwrap();
+        serde_json::from_str(include_str!("../fixtures/circuits/native-switch-v1.3.json")).unwrap();
     let preview = crate::preview::physical_preview(&registry, &client, &graph)
         .await
         .unwrap();
-    assert_eq!(preview["pin_values"]["L.sense"], 1);
+    assert_eq!(preview["pin_values"], json!({}), "{preview}");
     assert_eq!(preview["provenance"], "simulation_preview");
+    let mounted: serde_json::Value = serde_json::from_str(include_str!(
+        "../fixtures/assignments/assignment-reference-v1.3.json"
+    ))
+    .unwrap();
+    let resistor = mounted["instances"][0]["id"].as_str().unwrap();
+    let preview = crate::preview::physical_preview(&registry, &client, &mounted)
+        .await
+        .unwrap();
+    assert_eq!(preview["provenance"], "simulation_preview");
+    assert_eq!(
+        preview["device_states"][resistor],
+        json!({"state":"PASSIVE", "model":"bounded-dc-series", "resistanceOhms":330}),
+        "{preview}"
+    );
     let unavailable = client
         .call(HardwareCall::StopExecution(pb::Target {
             station_id: "physical-station-01".into(),
@@ -399,7 +413,7 @@ async fn assert_virtual_run_and_stop(client: &HardwareClient) {
         experiment_id: "remote-rust-preview-audit".into(),
     };
     let graph: serde_json::Value =
-        serde_json::from_str(include_str!("../fixtures/native-switch-v1.3.json")).unwrap();
+        serde_json::from_str(include_str!("../fixtures/circuits/native-switch-v1.3.json")).unwrap();
     let capture = pb::CaptureConfiguration {
         signals: vec!["output".into()],
         duration_ns: 20,

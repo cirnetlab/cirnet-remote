@@ -1,0 +1,88 @@
+{
+  "legacy_seeder_revision": "4493ed9196230db36f0406ea33d80c6e12d4b9ed",
+  "captured_at_unix_seconds": 1796217629,
+  "origin": {
+    "cirnet-remote": "d0a28e8ba3ec9c6b93f70932c45843d35f75a499",
+    "cirnet-contracts": "c913108a78db5e51c6ea1fb2e30a9cb4c6e199a4",
+    "cirnet-simulator": "7cdee6420a204f9b0cd2120ff9e65ee5ffd52b1c",
+    "cirnet-remote-db": "3e75787f3143f7c9e913d93d3dc95e7359687aec"
+  },
+  "archives": {
+    "sqlite": {
+      "sha256": "39cfae81dcd07a25457355fa891a7383b5e9a57571947f194dc441d05d85e544",
+      "members": {
+        "assignments/assignment.sqlite": "847ed5057fe1502e3d47e2dea7691bbb7ae49767b9f0df3a98fd7d75ab110888",
+        "assignments/flexible-graph.json": "5767d04833466557c8ef0868a1c811d9795630845d080c0aeaacbfd19c0e6ecf",
+        "assignments/sqlite-actors.json": "fa0e5b6dd88ee3648e2275fc3c1e6285ec7069dd624461f6373813d7be3536e4",
+        "runtime-captures/capture-metadata.json": "93ea041815503460daf4ec934cbe4c89a0c2e07b3a903be2b107f8f6ae66325f",
+        "runtime-captures/runtime.sqlite": "0de751224045b50334f1edb834bc970589e72fa9b5804edf1d592699e102bd4a",
+        "runtime-operations/capture-metadata.json": "93ea041815503460daf4ec934cbe4c89a0c2e07b3a903be2b107f8f6ae66325f",
+        "runtime-operations/runtime.sqlite": "cbf861b5d7b39d0881cc0dd92bec0743f9db5ddad3c8cdf681c3002e25248bcf",
+        "runtime-records/capture-metadata.json": "93ea041815503460daf4ec934cbe4c89a0c2e07b3a903be2b107f8f6ae66325f",
+        "runtime-records/runtime.sqlite": "f5bdb43103df7de94e598b39cbbf70abb7501104fcb47ccfa099a53900092d18",
+        "sessions/auth.sqlite": "aecb2fccd13888975128dfa5ef301e60bc8c1eff364b994f917a84c22a775a91",
+        "sessions/fixture.json": "6e5c72e3b27d5ae1e02f73738a499894674be77a62f85d13d3810cb8b5a8edbc",
+        "sessions/projects.json": "ca95db066331c3281bf0abc1dfd915771771c75cf6e54514465c28d0838a91cd",
+        "sessions/projects.sqlite": "b4115f0866735e89b207ed79d9173fe55a5f3862467d592b16d172876adef2b6",
+        "sessions/websocket.sqlite": "e7b42a6eb90dcf54751f0a04f9aaa32c727ff896e4a331458325f5763d0705c5",
+        "sqlite-migrations/bad-index.sqlite": "42b21ae8387d511087404106ddf7dae0ff10606848bf0cd64879837763e900b6",
+        "sqlite-migrations/bad-legacy.sqlite": "86a50acc379e0e049cf2e6c1dc3fa927dc04bf5d0e335962c3c904a25b3ee6bb",
+        "sqlite-migrations/branched.sqlite": "7891c3a31e9b6b6b768e86304005ce77e704b8eadf86b0006968db2c46212102",
+        "sqlite-migrations/duplicate.sqlite": "9f3fba45923ff15beffc3685935477c41a6d14cded4dd1c59ea597550a287302",
+        "sqlite-migrations/legacy.sqlite": "5622ea2c1603f6595004d337c3f0809606a36b7aaf20db29f25b036c5d68b9c3",
+        "sqlite-migrations/r0001.sqlite": "0753ec3124ec5237c761f4db04e19beff9d32ad43afdae642f54bbcbaf50f22f",
+        "sqlite-migrations/r0002.sqlite": "20ad6bbdc07a1023f99833cf40dcf3456fa02dc2430dc41fefa22d9598a913d9",
+        "sqlite-migrations/r0003.sqlite": "ccce54fc30d7df693394c6715891f6bc464c5a8896052211689281ef684f0810",
+        "sqlite-migrations/r0004.sqlite": "ce1b6f9ae4cbe452523eafb3092b24e460a0a8a257737be3abe876594f443fce",
+        "sqlite-migrations/r0005.sqlite": "9192d68264791b9b2c6eef644755659aff550f8711fc766fd513f86fb68e060f",
+        "sqlite-migrations/r0006.sqlite": "8c96718633bd14885d5fe12a0287f1e8f2f36aa0ae2d153f56bbef8b9c98d421",
+        "sqlite-migrations/r0007.sqlite": "fda26895f9f50c269d0dabb52873baf476e43d5d7d4d2b6787d56c0d106e17f8",
+        "sqlite-migrations/unknown.sqlite": "9efa9459ec6e70cfa5a0e003ccc350a407433830c17510a7d38055f73b791406",
+        "sqlite-read/hot.sqlite": "60c52e0295d16ed358ed6eecba3b1d1916fa540b7000051638e9e7664aac45d5",
+        "sqlite-read/hot.sqlite-journal": "cbae83d08346b8d79d4c6c4c708d98d19bde9c990f60dec96ce6e03390f30b42",
+        "sqlite-read/legacy.sqlite": "60c52e0295d16ed358ed6eecba3b1d1916fa540b7000051638e9e7664aac45d5",
+        "sqlite-read/wal.sqlite": "60c52e0295d16ed358ed6eecba3b1d1916fa540b7000051638e9e7664aac45d5",
+        "sqlite-read/wal.sqlite-wal": "de74fdbbccdb756a333f49cbf556a2bc85fe496c72c6aa92fef872a6bc371e12",
+        "sqlite-read/wrong.sqlite": "1d9911213ed5b58f4847b50bdc63df1fce1b7f971c5176a57cc0356c8c2311d7",
+        "stations/busy.sqlite": "d961d7727f0523090c5679a3655cef5dd0265d899130f96e757a59be0ec7ec4f",
+        "stations/invalid.sqlite": "56d1fd5717c085a53e43e61a7933fdae1f730f2cbcc931de74a835f6b4769756",
+        "stations/offline.sqlite": "8ea3a94a5aa2b8851b1846b58c0a0c8b48a46f9b4c2d9188cbb5c892fbe7910a",
+        "stations/oracle.json": "8f596210094ab68e1f8ca33b540b22e381d9c69ef8bf492a40d7d5b0b8043094",
+        "stations/ready.sqlite": "2c8f5152c24aa3c1439d2d40a852dfeec09a75bb605308a2228e10a608abe262",
+        "stop/sqlite-sessions.json": "58ffbdc1cbc85cd46ce1542f8c408c3c197bc54d33f67ddfda980938483e4c63",
+        "stop/stop.sqlite": "eab41312c17dc6e2bbc8b590074195845e029b6756a13bf002244230f7d568dd"
+      }
+    },
+    "postgres": {
+      "sha256": "bd78a7df8b4831ea36ac8c460d22e592ee19e9494e564e3f036695a3cb6e68e3",
+      "members": {
+        "assignment.sql": "7f929a4a6a3444416a5c11026657ba2ed52d176043ad8a5030100f6d4004256b",
+        "assignments/postgres-actors.json": "c0c28cf9c5469145a1874498a9042b842c4a81e2566eadb6126cb1dbf77434bb",
+        "auth.sql": "2c0a7fe67966f783fe8536b44a68c9d13c853dd310863b399d7449e1be96d68e",
+        "authority/authority_loss_after_seal_never_publishes_capture.json": "6b42608814ee54f849c6e992231036bfdf534e84496247a5e6d6231ede0120f1",
+        "authority/stale_worker_cannot_overwrite_successor_quarantine.json": "c12d9daeb0f660efd5617449272827107cbe6a249b357e7f4ec2f94fbcb2e824",
+        "authority/stale_worker_cannot_overwrite_successor_release.json": "3b6340bac8bdc1cffe3afa60e6b37313ad7fca32285c91a2e130f8d8a96492a7",
+        "authority_loss_after_seal_never_publishes_capture.sql": "d38a3353bb1089b834c25eb153a32bace8f9d515d10acbfe1366c876e5c227d5",
+        "duplicate.sql": "18efd6ff00afb1fb7ebbab77abcfaccad6e451d32c73434630cccf799c4b2d72",
+        "migration.sql": "890079d4947c9f1b7638182d2dcc25d4c72dab43e927fa367eb8fa875d7e22a9",
+        "project.sql": "34ed0a06f5f35af1c1df8b9c79f8f0b3dd9b2a18b9fe1d68da6dbfe926de9975",
+        "read.sql": "c22cbe85b79ed138e26e85109ea90e1f201b124ec860cb94047bf67d4319a533",
+        "runtime_captures.sql": "4059bd65cb4d132a2dadb0a4421f05cf404e5d3ec4685f1d67f51ffc9c8c8d8f",
+        "runtime_operations.sql": "44b11a88cc5416ceec374356dffae83e1b6f1cdbe655dfdfa81624c702bda768",
+        "runtime_records.sql": "8ae203d64f83d971584926468699a68f94abec8a64d7eb465bfdd6c2e099bf9c",
+        "scheduler.sql": "08b82f11b0da4b94626f78a7bf7376789222ca77522e4e200f152668dc94ef80",
+        "sessions/postgres-projects.json": "e6b33a6083b11474d1de25101ff4f577b7fad8c8f0268173dc8a03f43c801c30",
+        "stale_worker_cannot_overwrite_successor_quarantine.sql": "f6d948605cc0fe3e55e5cc92214a72ae878eb3f7482ac1bcd088d02d253be765",
+        "stale_worker_cannot_overwrite_successor_release.sql": "95cf8063fefafb8291bb41bcfb71d19c45f5192e8ca0ca108f7d5cf66dce428b",
+        "stop/postgres-sessions.json": "e14a3b8e86aff84ab32fa5ce615c426cb271ee2234242bbe4995a520d6b984f4",
+        "stop_claim.sql": "389b634558c9055cc552bb9549023bec99b0d84362636ee5ffdd47b77a199071",
+        "write.sql": "2a67fe4d2a5210cbbfaf80b2dfef40bbb521a900acae5529e5b35cc21996431f"
+      }
+    }
+  },
+  "postgres_dump_version": "18.6",
+  "archived_git_inventory_sha256": {
+    "seeder_source": "9496555609dd5a22465a435156d7106d15b71bda1bb4ef282942f8a2f660c357",
+    "removed_artwork": "5262584520269af6a649980fbb868217a50e4946de8e9e78f0ac0287efc5b8da"
+  }
+}

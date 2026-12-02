@@ -24,16 +24,19 @@ python -I -B tests/reference/verify.py
 python -I -B tests/reference/verify.py --postgres-dsn-file <tệp-dsn-của-phiên>
 ```
 
-Remote lưu bộ dữ liệu JSON đã kiểm chứng cùng mã tạo cơ sở dữ liệu trong
-`tests/reference`. Trình chạy kiểm tra SHA-256, tạo phiên cơ sở dữ liệu mới và sinh
-mã RPC cho trạm kiểm thử từ Contracts. [Nguồn và giấy phép](../../../tests/reference/README.md).
+Remote lưu bộ dữ liệu JSON và bản chụp cơ sở dữ liệu đã kiểm chứng trong
+`tests/fixtures`. Trình chạy kiểm tra SHA-256, khôi phục cơ sở dữ liệu cô lập
+và sinh mã RPC cho trạm kiểm thử từ Contracts.
+[Hướng dẫn fixture](../../../tests/reference/README.md) ghi nguồn gốc và các
+mốc di trú dự kiến. CI thành phần chạy bộ SQLite với `--release` để dùng lại
+bản build thành phần.
 Để chạy ngoại tuyến, dùng `--wheelhouse` với wheel đã khóa cùng `--offline-cargo`.
-Để kiểm tra bộ quản lý thí nghiệm, khôi phục và Stop với binary đã chọn, truyền đường dẫn
+Để kiểm tra preview vật lý, bộ quản lý thí nghiệm, khôi phục và Stop với binary đã chọn, truyền đường dẫn
 manifest trong gói qua `--candidate-manifest` cùng SHA-256 đã duyệt qua
 `--candidate-manifest-sha256`.
 
-Công cụ phân bổ của Contracts quản lý bộ dữ liệu đối chiếu, fixture SQLite và
-phiên, bản dựng Cargo cùng nhật ký. `--prepare-only` tạo fixture SQLite và
+Công cụ phân bổ của Contracts quản lý cơ sở dữ liệu đã khôi phục, mã RPC sinh
+cho trạm kiểm thử, bản dựng Cargo và nhật ký. `--prepare-only` khôi phục fixture SQLite và
 ghi mã băm bộ dữ liệu mà không chạy Cargo. Với PostgreSQL, dùng máy chủ dùng một
 lần và tệp chứa URL quản trị loopback dạng
 `postgresql://user:password@127.0.0.1:port/postgres`. Trình chạy tạo và xóa các

@@ -25,7 +25,7 @@ fn definition(id: &str, title: &str) -> Value {
         "lab_endpoints": [{"endpoint_id": "UNRESOLVED", "role": "INPUT_SOURCE"}],
         "assessment_policy": "FUNCTIONAL_ONLY",
         "reference_design_graph": serde_json::from_str::<Value>(
-            include_str!("fixtures/assignment-reference-v1.3.json")).unwrap(),
+            include_str!("fixtures/assignments/assignment-reference-v1.3.json")).unwrap(),
         "expected_behavior": {"truth_table": [{"inputs": {"A": 0}, "outputs": {"Y": 1}}]}})
 }
 

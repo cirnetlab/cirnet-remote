@@ -15,6 +15,12 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
+FIXTURES = ROOT / "tests/fixtures"
+
+# The documented entrypoint uses Python isolated mode.
+sys.path.insert(0, str(HERE))
+import database_fixtures
+
 POSTGRES_FIXTURES = {
     "DB_FIXTURE_POSTGRES": "read",
     "DB_WRITE_POSTGRES": "write",
@@ -33,6 +39,16 @@ AUTHORITY_CHECKS = (
     "authority_loss_after_seal_never_publishes_capture",
     "stale_worker_cannot_overwrite_successor_release",
     "stale_worker_cannot_overwrite_successor_quarantine",
+)
+NATIVE_CHECKS = (
+    "candidate_routes_preview_and_absent_physical_hardware",
+    "candidate_native_manager_run_capture_idempotency_and_safe_release",
+    "real_restart_retains_legacy_physical_lease_without_safe_ack",
+    "revoked_same_owner_session_cannot_stop_an_experiment",
+    "shutdown_drains_accepted_work_even_after_its_caller_disconnects",
+    "failed_cleanup_commit_blocks_another_slot_on_the_station",
+    "last_control_disconnect_ignores_late_start_and_quarantines_failed_cleanup",
+    "releases_only_after_confirmed_safe_stop",
 )
 
 
@@ -54,14 +70,13 @@ def bootstrap(lane, env, wheelhouse):
     if wheelhouse:
         pip += ["--no-index", "--find-links", wheelhouse]
     run(pip, env=env)
-    fixtures = HERE / "seed_source"
     rpc = lane / "rpc"
     rpc.mkdir()
-    proto = Path(env["CIRNET_CONTRACTS_ROOT"]) / "contracts/hardware/v2"
+    proto = Path(env["CIRNET_CONTRACTS_ROOT"]) / "contracts/hardware/rpc/v2"
     run([python, "-I", "-B", "-m", "grpc_tools.protoc", f"-I{proto}", f"--python_out={rpc}",
          f"--grpc_python_out={rpc}", proto / "rpc_v2.proto"], env=env)
     (venv / "Lib/site-packages/cirnet_reference.pth").write_text(
-        f"{fixtures}\n{rpc}\n", encoding="utf-8"
+        f"{rpc}\n", encoding="utf-8"
     )
     return python
 
@@ -70,12 +85,16 @@ def sqlite_url(path):
     return "sqlite:///" + path.as_posix()
 
 
-def prepare_fixtures(lane, env, python):
-    def seed(script, *args, cwd=lane, **overrides):
-        return run([python, "-I", "-B", "-X", "utf8", HERE / (script + ".py"), *args],
-                   env={**env, **overrides}, cwd=cwd, capture=True)
+def restore_postgres(python, env, url, dump, captured_at, *, sessions=False):
+    subprocess.run(
+        [str(python), "-I", "-B", str(HERE / "database_fixtures.py"),
+         str(dump), str(captured_at), str(sessions).lower()],
+        check=True, input=url, encoding="utf-8", env=env,
+    )
 
-    corpus = HERE / "corpus"
+
+def prepare_fixtures(lane, env, python):
+    corpus = FIXTURES / "corpus"
     expected = json.loads((corpus / "provenance.json").read_bytes())["sha256"]
     for name, digest in expected.items():
         if hashlib.sha256((corpus / name).read_bytes()).hexdigest() != digest:
@@ -84,50 +103,41 @@ def prepare_fixtures(lane, env, python):
                       ("TOPOLOGY_EDGE", "topology_fixture.json"), ("HTTP_BODY", "http_body_fixture.json")):
         env[f"CIRNET_REMOTE_{key}_CORPUS"] = str(corpus / name)
 
-    for key, child, script in (
-        ("DB_FIXTURE_DIR", "sqlite-read", "db_seed_legacy"),
-        ("DB_MIGRATION_SQLITE_DIR", "sqlite-migrations", "db_seed_migrations"),
-        ("ASSIGNMENT_FIXTURE_DIR", "assignments", "seed_assignment_records"),
-        ("STOP_CLAIM_DIR", "stop", "seed_stop_claim"),
-        ("RUNTIME_FIXTURE_DIR", "runtime-records", "seed_runtime_records"),
+    database_fixtures.prepare_sqlite(lane)
+    for key, child in (
+        ("DB_FIXTURE_DIR", "sqlite-read"), ("DB_WRITE_SQLITE_DIR", "sqlite-write"),
+        ("DB_MIGRATION_SQLITE_DIR", "sqlite-migrations"), ("ASSIGNMENT_FIXTURE_DIR", "assignments"),
+        ("STOP_CLAIM_DIR", "stop"), ("RUNTIME_FIXTURE_DIR", "runtime-records"),
+        ("AUTHORITY_FIXTURE_DIR", "sqlite-authority"), ("RUNTIME_EXTRA_DIR", "runtime-operations"),
+        ("RUNTIME_CAPTURE_DIR", "runtime-captures"),
     ):
         env[f"CIRNET_REMOTE_{key}"] = str(lane / child)
-        seed(script)
-    read = lane / "sqlite-read"
-    write = lane / "sqlite-write"
-    shutil.copytree(read, write)
-    env["CIRNET_REMOTE_DB_WRITE_SQLITE_DIR"] = str(write)
-    authority = lane / "sqlite-authority"
-    authority.mkdir()
-    shutil.copyfile(read / "legacy.sqlite", authority / "authority.sqlite")
-    env["CIRNET_REMOTE_AUTHORITY_FIXTURE_DIR"] = str(authority)
-
-    for key, child, captures, pg_variable in (
-        ("EXTRA", "runtime-operations", "false", "CIRNET_REMOTE_RUNTIME_EXTRA_PG"),
-        ("CAPTURE", "runtime-captures", "true", "CIRNET_REMOTE_RUNTIME_CAPTURE_PG"),
-    ):
-        folder = lane / child
-        seed("seed_runtime_records", CIRNET_REMOTE_RUNTIME_FIXTURE_DIR=str(folder),
-             CIRNET_REMOTE_RUNTIME_FIXTURE_POSTGRES=env.get(pg_variable, ""),
-             CIRNET_REMOTE_RUNTIME_CAPTURE_FIXTURE=captures)
-        env[f"CIRNET_REMOTE_RUNTIME_{key}_DIR"] = str(folder)
+    shutil.copytree(lane / "sqlite-read", lane / "sqlite-write")
+    (lane / "sqlite-authority").mkdir()
+    shutil.copyfile(lane / "sqlite-read/legacy.sqlite", lane / "sqlite-authority/authority.sqlite")
 
     sessions = lane / "sessions"
-    sessions.mkdir()
-    seed("seed_session_fixtures", cwd=sessions)
+    project = sessions / "projects.json"
+    projects = json.loads(project.read_bytes())
+    projects["sqlite"]["url"] = sqlite_url(sessions / "projects.sqlite")
     env.update(CIRNET_REMOTE_AUTH_SQLITE=sqlite_url(sessions / "auth.sqlite"),
-               CIRNET_REMOTE_WS_FIXTURE_DIR=str(sessions),
-               CIRNET_REMOTE_PROJECT_FIXTURE=str(sessions / "projects.json"))
+               CIRNET_REMOTE_WS_FIXTURE_DIR=str(sessions), CIRNET_REMOTE_PROJECT_FIXTURE=str(project))
     stations = lane / "stations"
-    stations.mkdir()
     shutil.copyfile(HERE / "stations_fixture.py", stations / "stations_fixture.py")
-    seed("stations_fixture", "seed", cwd=stations)
     env.update(CIRNET_STATION_FIXTURE_DIR=str(stations), CIRNET_NATIVE_STAGE3_PYTHON=str(python))
+
+    captured_at = None
     if "CIRNET_REMOTE_AUTH_POSTGRES" in env:
-        seed("seed_session_fixtures", "postgres", cwd=sessions)
-        # Run the write seeder against its own database and disposable SQLite copies.
-        seed("db_seed_legacy", CIRNET_REMOTE_DB_FIXTURE_DIR=str(lane / "sqlite-pg-write"),
-             CIRNET_REMOTE_DB_FIXTURE_POSTGRES=env["CIRNET_REMOTE_DB_WRITE_POSTGRES"])
+        restored = lane / "postgres-fixtures"
+        captured_at = database_fixtures.extract("postgres", restored)
+        for key, label in POSTGRES_FIXTURES.items():
+            restore_postgres(python, env, env[f"CIRNET_REMOTE_{key}"], restored / f"{label}.sql",
+                             captured_at, sessions=label in {"auth", "assignment", "project", "stop_claim"})
+        for name in ("assignments/postgres-actors.json", "stop/postgres-sessions.json"):
+            shutil.copyfile(restored / name, lane / name)
+        projects["postgres"] = json.loads((restored / "sessions/postgres-projects.json").read_bytes())
+    project.write_text(json.dumps(projects), encoding="utf-8")
+    return captured_at
 
 
 def select_candidate(manifest, expected, env):
@@ -139,18 +149,30 @@ def select_candidate(manifest, expected, env):
         "cirnet-native-candidate", "0.3.0-dev.1", "x86_64-pc-windows-msvc"
     ):
         raise ValueError("Unexpected native candidate identity.")
+    records = {item["path"]: item for item in package["files"]}
+
+    def checked_file(path):
+        record = records[path]
+        artifact = (manifest.parent / path).resolve(strict=True)
+        if not artifact.is_relative_to(manifest.parent):
+            raise ValueError(f"Candidate file escapes its package: {path}.")
+        content = artifact.read_bytes()
+        if len(content) != record["size"] or hashlib.sha256(content).hexdigest() != record["sha256"]:
+            raise ValueError(f"Selected candidate digest mismatch for {path}.")
+        return artifact
+
     for variable, name in (("CIRNET_NATIVE_STAGE3_HARDWARE", "cirnet-hardware.exe"),
                            ("CIRNET_SIM_CPP_WORKER", "cirnet-simulator-worker.exe")):
         path = "bin/" + name
-        (record,) = [item for item in package["files"] if item["path"] == path]
-        binary = manifest.parent / path
-        content = binary.read_bytes()
-        if len(content) != record["size"] or hashlib.sha256(content).hexdigest() != record["sha256"]:
-            raise ValueError(f"Selected candidate digest mismatch for {name}.")
-        env.update({variable: str(binary), variable + "_SHA256": record["sha256"]})
+        env[variable] = str(checked_file(path))
+        env[variable + "_SHA256"] = records[path]["sha256"]
+    for path in records:
+        if path.startswith(("resources/contracts/", "resources/device-library/")):
+            checked_file(path)
+    env["CIRNET_NATIVE_STAGE3_RESOURCES"] = str(manifest.parent / "resources")
 
 
-def check_tests(lane, env, offline):
+def check_tests(lane, env, offline, release):
     for variable in (
         "CIRNET_REMOTE_EXPERIMENT_TEST_DIR", "CIRNET_REMOTE_CLI_DIR", "CIRNET_REMOTE_CAPTURE_TEST_DIR",
         "CIRNET_STAGE4_SQLITE_WRITER_GATE_DIR", "CIRNET_STAGE4_SQLITE_WRITER_PROBE_DIR",
@@ -160,6 +182,8 @@ def check_tests(lane, env, offline):
         env[variable] = str(path)
 
     command = ["cargo", "test", "--locked", "--target", "x86_64-pc-windows-msvc"]
+    if release:
+        command.append("--release")
     if offline:
         command.append("--offline")
     checks = [
@@ -168,9 +192,9 @@ def check_tests(lane, env, offline):
         ("lib", "compiler_numeric_boundary_matches_python"),
         ("lib", "topology::tests"),
         ("lib", "pinned_json_offsets_nonfinite_values_and_media_types"),
-        ("lib", "public_graph_versions_match_legacy_boundaries"),
-        ("lib", "v2_one_of_errors_preserve_python_public_detail"),
-        ("lib", "physical_binding_validation_matches_reference_mounting_rules"),
+        ("lib", "public_graph_route_accepts_only_circuitgraph_13"),
+        ("lib", "physical_preview_handoff_uses_only_the_canonical_graph"),
+        ("lib", "physical_binding_validation_rejects_an_unknown_contact_or_board"),
         ("lib", "experiments::captures::tests"),
         ("lib", "sqlite_connection_rejects_durable_dml"),
         ("lib", "sqlite_writer_gate_tests"),
@@ -191,16 +215,7 @@ def check_tests(lane, env, offline):
         ("stop_claim_authority", "sqlite"),
     ]
     if "CIRNET_NATIVE_STAGE3_HARDWARE" in env:
-        checks.extend(("lib", name) for name in (
-            "candidate_routes_preview_and_absent_physical_hardware",
-            "candidate_native_manager_run_capture_idempotency_and_safe_release",
-            "real_restart_retains_legacy_physical_lease_without_safe_ack",
-            "revoked_same_owner_session_cannot_stop_an_experiment",
-            "shutdown_drains_accepted_work_even_after_its_caller_disconnects",
-            "failed_cleanup_commit_blocks_another_slot_on_the_station",
-            "last_control_disconnect_ignores_late_start_and_quarantines_failed_cleanup",
-            "releases_only_after_confirmed_safe_stop",
-        ))
+        checks.extend(("lib", name) for name in NATIVE_CHECKS)
     else:
         print("NOT_RUN candidate Hardware/worker cases (supply selected manifest and SHA-256)", flush=True)
     if "CIRNET_REMOTE_AUTH_POSTGRES" in env:
@@ -218,7 +233,12 @@ def check_tests(lane, env, offline):
         selector = ["--lib"] if target == "lib" else ["--test", target]
         test = [*command, *selector, name, "--", "--ignored"]
         label = f"{target}:{name}" if name else target
-        test_env = dict(env, CIRNET_REMOTE_AUTHORITY_CAPTURE_FIXTURE=env[name]) if name in AUTHORITY_CHECKS else env
+        test_env = env.copy()
+        if name in NATIVE_CHECKS or name in AUTHORITY_CHECKS:
+            test_env.update(CIRNET_CONTRACTS_ROOT=env["CIRNET_NATIVE_STAGE3_RESOURCES"],
+                            CIRNET_SIMULATION_BACKEND="cpp")
+        if name in AUTHORITY_CHECKS:
+            test_env["CIRNET_REMOTE_AUTHORITY_CAPTURE_FIXTURE"] = env[name]
         result = subprocess.run(test, cwd=ROOT, env=test_env, text=True, encoding="utf-8",
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = result.stdout
@@ -242,6 +262,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wheelhouse", type=Path, help="read hashed wheels from this offline directory")
     parser.add_argument("--offline-cargo", action="store_true")
+    parser.add_argument("--release", action="store_true", help="reuse a release-mode component build")
     parser.add_argument("--prepare-only", action="store_true", help="prepare fixtures and record hashes")
     parser.add_argument("--postgres-dsn-file", type=Path,
                         help="file with an administrator URL for a disposable loopback PostgreSQL server")
@@ -258,8 +279,9 @@ def main():
     contracts = Path(os.environ.get("CIRNET_CONTRACTS_ROOT", ROOT.parent / "cirnet-contracts"))
     contracts = contracts.resolve(strict=True)
     allocator = contracts / "tools/artifact-paths/artifact-paths.mjs"
-    context = json.dumps({"owner": "cirnet-remote-regression",
-                          "roots": list(map(str, [ROOT, contracts]))})
+    context = os.environ.get("CIRNET_ARTIFACTS_CONTEXT") or json.dumps(
+        {"owner": "cirnet-remote-regression", "roots": list(map(str, [ROOT, contracts]))}
+    )
     env = dict(os.environ, CIRNET_ARTIFACTS_CONTEXT=context, CIRNET_CONTRACTS_ROOT=str(contracts))
     session = Path(run(["node", allocator], env=env, capture=True).strip())
     lane = session / ("remote-reference-" + uuid.uuid4().hex[:8])
@@ -300,16 +322,18 @@ def main():
     else:
         print("NOT_RUN PostgreSQL fixtures (supply --postgres-dsn-file)", flush=True)
     try:
-        prepare_fixtures(lane, env, python)
+        captured_at = prepare_fixtures(lane, env, python)
         if postgres and args.candidate_manifest:
             data = Path(postgres("data-directory").strip())
             if data.is_absolute() and data.is_dir() and data.resolve(strict=True).is_relative_to(session):
                 data = data.resolve(strict=True)
                 for name, url in zip(AUTHORITY_CHECKS, urls[len(POSTGRES_FIXTURES):], strict=True):
                     proof = lane / (name + ".json")
-                    run([python, "-I", "-B", HERE / "seed_session_fixtures.py", "authority"],
-                        env=dict(env, CIRNET_AUTHORITY_DB=url, CIRNET_AUTHORITY_PROOF=str(proof),
-                                 CIRNET_AUTHORITY_DATA=str(data)), cwd=lane)
+                    restored = lane / "postgres-fixtures"
+                    restore_postgres(python, env, url, restored / f"{name}.sql", captured_at, sessions=True)
+                    actor = json.loads((restored / "authority" / f"{name}.json").read_bytes())
+                    proof.write_text(json.dumps({"url": url, "database": url.rsplit("/", 1)[1],
+                                                 "data_directory": str(data), **actor}), encoding="utf-8")
                     env[name] = str(proof)
             else:
                 print("NOT_RUN authority-loss cases (PostgreSQL data must be inside the allocator session)",
@@ -322,7 +346,7 @@ def main():
             encoding="utf-8",
         )
         if not args.prepare_only:
-            check_tests(lane, env, args.offline_cargo)
+            check_tests(lane, env, args.offline_cargo, args.release)
     finally:
         if postgres:
             postgres("drop")

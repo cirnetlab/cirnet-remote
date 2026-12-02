@@ -20,7 +20,7 @@ async fn virtual_request(
     capture: bool,
 ) -> Value {
     let graph: Value =
-        serde_json::from_str(include_str!("../fixtures/native-switch-v1.3.json")).unwrap();
+        serde_json::from_str(include_str!("../fixtures/circuits/native-switch-v1.3.json")).unwrap();
     let project = manager
         .0
         .projects
@@ -94,7 +94,7 @@ impl Lane {
         );
 
         let native_bindings = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/native-model-bindings.json");
+            .join("tests/fixtures/hardware/native-model-bindings.json");
         let native_bindings_sha256 = format!(
             "{:x}",
             Sha256::digest(std::fs::read(&native_bindings).unwrap())
