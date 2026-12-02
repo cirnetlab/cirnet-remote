@@ -1,3 +1,9 @@
+<p align="center">
+  <img src="assets/logo/cirnet-remote.png"
+       alt="QPACK Gopher"
+       width="300">
+</p>
+
 # CIRNET Remote
 
 [English documentation](docs/en/index.md) · [Tài liệu tiếng Việt](docs/vi/index.md) · [Changelog](CHANGELOG.md)
