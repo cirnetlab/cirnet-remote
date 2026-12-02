@@ -1,7 +1,7 @@
 <p align="center">
   <img src="assets/logo/cirnet-remote.png"
        alt="QPACK Gopher"
-       width="300">
+       width="400">
 </p>
 
 # CIRNET Remote
