@@ -118,7 +118,13 @@ fn openapi_export_matches_current_route_inventory() {
         ("/api/v2/assignment-documents", "POST"),
         ("/api/experiments", "POST"),
     ] {
-        assert!(matches!(routes.resolve(path, method), Boundary::NotFound | Boundary::MethodNotAllowed), "{method} {path}");
+        assert!(
+            matches!(
+                routes.resolve(path, method),
+                Boundary::NotFound | Boundary::MethodNotAllowed
+            ),
+            "{method} {path}"
+        );
     }
     let mut expected = old.clone();
     let selected_overlays = [

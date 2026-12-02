@@ -724,6 +724,4 @@ impl AssignmentService {
             .await
             .map_err(internal)
     }
-
-
 }

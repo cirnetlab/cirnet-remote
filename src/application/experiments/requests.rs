@@ -30,7 +30,9 @@ fn canonical_reference_source(payload: &Value) -> Option<&'static str> {
         (mode, graph, reference)
             if (mode == "simulation" || mode == "hardware")
                 && graph["schema_version"] == "1.3"
-                && reference["document_id"].as_str().is_some_and(|id| !id.is_empty())
+                && reference["document_id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty())
                 && crate::projects::revision(&reference["revision"]).is_ok() =>
         {
             Some("SAVED_DOCUMENT")

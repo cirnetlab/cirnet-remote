@@ -227,8 +227,6 @@ impl Db {
         )?;
         Ok(allowed)
     }
-
-
 }
 
 fn page_limit(limit: usize) -> Result<i64, RuntimeError> {
