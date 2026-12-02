@@ -125,7 +125,7 @@ function browserNativeMount(token) {
   const result = spawnSync(process.execPath, [join(browserRoot, 'scripts/e2e.mjs'),
     'test-packaged', '--forbid-only', 'e2e/lab/native-mount.spec.ts'], {
     cwd: browserRoot, encoding: 'utf8', windowsHide: true, timeout: 360000,
-    env: { ...process.env, CIRNET_E2E_API_TARGET: origin, CIRNET_E2E_BROWSER_CACHE: browserCache,
+    env: { ...process.env, CIRNET_E2E_API_TARGET: origin, CIRNET_E2E_ADMIN_PASSWORD: password, CIRNET_E2E_BROWSER_CACHE: browserCache,
       CIRNET_E2E_STATIC_FINGERPRINT: web.sourceFingerprint, CIRNET_E2E_NATIVE_PROJECT_TOKEN: token,
       CIRNET_E2E_STANDARD_CATALOG: 'selected' },
   })
