@@ -1,5 +1,5 @@
 //! Owner-scoped project documents with session fencing and database CAS.
-use crate::db::write::{Tx, tx_execute, tx_query};
+use crate::db::projects::{self as store, RevisionMatch, WriteError};
 use crate::{
     auth::{self, SessionContext},
     config::Config,
@@ -18,8 +18,6 @@ pub(crate) fn revision(value: &Value) -> Result<i64, ApiError> {
     crate::numeric::bounded_integer(value, 1, MAX_REVISION)
         .ok_or_else(|| ApiError::new("INVALID_CONTRACT", 422))
 }
-const PROJECT_COLUMNS: &str = "CAST(sequence AS BIGINT) AS sequence,project_id,owner_id,name,description,created_at,updated_at,revision,deleted";
-const CIRCUIT_COLUMNS: &str = "CAST(sequence AS BIGINT) AS sequence,document_id,project_id,owner_id,name,graph_schema_version,created_at,updated_at,revision,deleted";
 fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -29,14 +27,10 @@ fn now() -> f64 {
 fn internal(_: impl std::fmt::Display) -> ApiError {
     ApiError::new("INTERNAL_ERROR", 500)
 }
-fn db_error(error: sqlx::Error) -> ApiError {
-    if error
-        .as_database_error()
-        .is_some_and(|error| error.is_unique_violation() || error.is_foreign_key_violation())
-    {
-        ApiError::new("RESOURCE_CONFLICT", 409)
-    } else {
-        internal(error)
+fn db_error(error: WriteError) -> ApiError {
+    match error {
+        WriteError::ResourceConflict => ApiError::new("RESOURCE_CONFLICT", 409),
+        WriteError::QueryFailed => ApiError::new("INTERNAL_ERROR", 500),
     }
 }
 fn owner(context: &SessionContext) -> Result<&str, ApiError> {
@@ -88,50 +82,33 @@ fn revision_failure(current: i64, base: i64) -> ApiError {
         ApiError::new("REVISION_CONFLICT", 409).with_revision(current)
     }
 }
+fn expected_revision<'a>(id: &'a str, owner: &'a str, base_revision: i64) -> RevisionMatch<'a> {
+    RevisionMatch {
+        id,
+        owner,
+        base_revision,
+        max_revision: MAX_REVISION,
+    }
+}
 async fn project(
     tx: &mut WriteTx,
     id: &str,
     owner: &str,
     lock: bool,
 ) -> Result<ProjectRow, ApiError> {
-    let suffix = if lock && matches!(tx.inner, Tx::Postgres(_)) {
-        " FOR UPDATE"
-    } else {
-        ""
-    };
-    let sql = format!("SELECT {PROJECT_COLUMNS} FROM projects WHERE project_id=$1{suffix}");
-    let row = tx_query!(tx, query_as, fetch_optional, &sql, id).map_err(db_error)?;
+    let row = store::project_by_id(tx, id, lock).await.map_err(db_error)?;
     owned_project(row, owner)
 }
 async fn circuit(tx: &mut WriteTx, id: &str, owner: &str) -> Result<CircuitRow, ApiError> {
-    let sql = format!("SELECT {CIRCUIT_COLUMNS} FROM circuit_documents WHERE document_id=$1");
-    let row = tx_query!(tx, query_as, fetch_optional, &sql, id).map_err(db_error)?;
+    let row = store::circuit_by_id(tx, id).await.map_err(db_error)?;
     let row = owned_circuit(row, owner)?;
     project(tx, &row.project_id, owner, false).await?;
     Ok(row)
 }
 async fn audit(tx: &mut WriteTx, owner: &str, action: &str, id: &str) -> Result<(), ApiError> {
-    tx_execute!(
-        tx,
-        "INSERT INTO auth_audit(occurred_at,actor_id,action,subject_id) VALUES($1,$2,$3,$4)",
-        now(),
-        owner,
-        action,
-        id
-    )
-    .map_err(db_error)?;
-    Ok(())
-}
-async fn snapshot(
-    tx: &mut WriteTx,
-    owner: &str,
-    row: &CircuitRow,
-    graph: &Value,
-) -> Result<(), ApiError> {
-    tx_execute!(tx,"INSERT INTO circuit_revisions(document_id,revision,name,graph_schema_version,graph,saved_by,saved_at)
- VALUES($1,$2,$3,$4,$5,$6,$7)",&row.document_id,row.revision,&row.name,&row.graph_schema_version,
- sqlx::types::Json(graph),owner,row.updated_at).map_err(db_error)?;
-    Ok(())
+    store::audit(tx, owner, action, id, now())
+        .await
+        .map_err(db_error)
 }
 fn contract_error(error: ValidationError) -> ApiError {
     match error {
@@ -197,13 +174,8 @@ impl ProjectService {
         let time = now();
         let id = uuid::Uuid::new_v4().simple().to_string();
         let mut tx = self.begin(ctx).await?;
-        let sql=format!("INSERT INTO projects(project_id,owner_id,name,description,created_at,updated_at,revision,deleted)
-   VALUES($1,$2,$3,$4,$5,$5,1,FALSE) RETURNING {PROJECT_COLUMNS}");
-        let row: ProjectRow = tx_query!(
+        let row = store::insert_project(
             &mut tx,
-            query_as,
-            fetch_one,
-            &sql,
             &id,
             owner,
             value["name"].as_str().unwrap(),
@@ -211,8 +183,9 @@ impl ProjectService {
                 .get("description")
                 .and_then(Value::as_str)
                 .unwrap_or(""),
-            time
+            time,
         )
+        .await
         .map_err(db_error)?;
         audit(&mut tx, owner, "PROJECT_CREATED", &id).await?;
         let result = project_view(&row);
@@ -230,22 +203,14 @@ impl ProjectService {
         let base = revision(&value["base_revision"])?;
         let mut tx = self.begin(ctx).await?;
         project(&mut tx, id, owner, false).await?;
-        let sql=format!("UPDATE projects SET name=COALESCE($1,name),description=COALESCE($2,description),
-   revision=revision+1,updated_at=$3 WHERE project_id=$4 AND owner_id=$5 AND deleted=FALSE AND revision=$6
-   AND revision<$7 RETURNING {PROJECT_COLUMNS}");
-        let row: Option<ProjectRow> = tx_query!(
+        let row = store::update_project(
             &mut tx,
-            query_as,
-            fetch_optional,
-            &sql,
+            expected_revision(id, owner, base),
             value.get("name").and_then(Value::as_str),
             value.get("description").and_then(Value::as_str),
             now(),
-            id,
-            owner,
-            base,
-            MAX_REVISION
         )
+        .await
         .map_err(db_error)?;
         let row = match row {
             Some(row) => row,
@@ -272,9 +237,9 @@ impl ProjectService {
         let mut tx = self.begin(ctx).await?;
         project(&mut tx, id, owner, false).await?;
         let time = now();
-        let revision:Option<i64>=tx_query!(&mut tx,query_scalar,fetch_optional,
-   "UPDATE projects SET deleted=TRUE,revision=revision+1,updated_at=$1 WHERE project_id=$2 AND owner_id=$3
-    AND deleted=FALSE AND revision=$4 AND revision<$5 RETURNING revision",time,id,owner,base,MAX_REVISION).map_err(db_error)?;
+        let revision = store::delete_project(&mut tx, expected_revision(id, owner, base), time)
+            .await
+            .map_err(db_error)?;
         let revision = match revision {
             Some(r) => r,
             None => {
@@ -284,18 +249,10 @@ impl ProjectService {
                 ));
             }
         };
-        tx_execute!(
-            &mut tx,
-            "UPDATE circuit_documents SET deleted=TRUE,revision=revision+1,updated_at=$1
-   WHERE project_id=$2 AND deleted=FALSE AND revision<$3",
-            time,
-            id,
-            MAX_REVISION
-        )
-        .map_err(db_error)?;
-        let pending:Option<String>=tx_query!(&mut tx,query_scalar,fetch_optional,
-   "SELECT document_id FROM circuit_documents WHERE project_id=$1 AND deleted=FALSE LIMIT 1",id).map_err(db_error)?;
-        if pending.is_some() {
+        if !store::delete_project_circuits(&mut tx, id, MAX_REVISION, time)
+            .await
+            .map_err(db_error)?
+        {
             return Err(ApiError::new("REVISION_LIMIT_REACHED", 422));
         }
         audit(&mut tx, owner, "PROJECT_DELETED", id).await?;
@@ -314,20 +271,16 @@ impl ProjectService {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let mut tx = self.begin(ctx).await?;
         project(&mut tx, pid, owner, true).await?;
-        let sql=format!("INSERT INTO circuit_documents(document_id,project_id,owner_id,name,graph_schema_version,created_at,updated_at,revision,deleted)
-   SELECT $1,$2,$3,$4,$5,$6,$6,1,FALSE FROM projects WHERE project_id=$2 AND owner_id=$3 AND deleted=FALSE RETURNING {CIRCUIT_COLUMNS}");
-        let row: Option<CircuitRow> = tx_query!(
+        let row = store::insert_circuit(
             &mut tx,
-            query_as,
-            fetch_optional,
-            &sql,
             &id,
             pid,
             owner,
             value["name"].as_str().unwrap(),
             value["graph"]["schema_version"].as_str().unwrap(),
-            time
+            time,
         )
+        .await
         .map_err(db_error)?;
         let row = match row {
             Some(r) => r,
@@ -336,7 +289,9 @@ impl ProjectService {
                 return Err(ApiError::new("RESOURCE_CONFLICT", 409));
             }
         };
-        snapshot(&mut tx, owner, &row, &value["graph"]).await?;
+        store::insert_circuit_revision(&mut tx, owner, &row, &value["graph"])
+            .await
+            .map_err(db_error)?;
         audit(&mut tx, owner, "CIRCUIT_CREATED", &id).await?;
         let mut result = circuit_summary(&row);
         result["graph"] = value["graph"].clone();
@@ -357,21 +312,14 @@ impl ProjectService {
         if existing.graph_schema_version != "1.3" {
             return Err(ApiError::new("UNSUPPORTED_DOCUMENT_VERSION", 422));
         }
-        let sql=format!("UPDATE circuit_documents SET name=$1,graph_schema_version=$2,revision=revision+1,updated_at=$3
-   WHERE document_id=$4 AND owner_id=$5 AND deleted=FALSE AND revision=$6 AND revision<$7 RETURNING {CIRCUIT_COLUMNS}");
-        let row: Option<CircuitRow> = tx_query!(
+        let row = store::update_circuit(
             &mut tx,
-            query_as,
-            fetch_optional,
-            &sql,
+            expected_revision(id, owner, base),
             value["name"].as_str().unwrap(),
             value["graph"]["schema_version"].as_str().unwrap(),
             now(),
-            id,
-            owner,
-            base,
-            MAX_REVISION
         )
+        .await
         .map_err(db_error)?;
         let row = match row {
             Some(r) => r,
@@ -382,7 +330,9 @@ impl ProjectService {
                 ));
             }
         };
-        snapshot(&mut tx, owner, &row, &value["graph"]).await?;
+        store::insert_circuit_revision(&mut tx, owner, &row, &value["graph"])
+            .await
+            .map_err(db_error)?;
         audit(&mut tx, owner, "CIRCUIT_SAVED", id).await?;
         let mut result = circuit_summary(&row);
         result["graph"] = value["graph"].clone();
@@ -399,10 +349,9 @@ impl ProjectService {
         let owner = owner(ctx)?;
         let mut tx = self.begin(ctx).await?;
         circuit(&mut tx, id, owner).await?;
-        let revision:Option<i64>=tx_query!(&mut tx,query_scalar,fetch_optional,
-   "UPDATE circuit_documents SET deleted=TRUE,revision=revision+1,updated_at=$1
-   WHERE document_id=$2 AND owner_id=$3 AND deleted=FALSE AND revision=$4 AND revision<$5 RETURNING revision",
-   now(),id,owner,base,MAX_REVISION).map_err(db_error)?;
+        let revision = store::delete_circuit(&mut tx, expected_revision(id, owner, base), now())
+            .await
+            .map_err(db_error)?;
         let revision = match revision {
             Some(r) => r,
             None => {

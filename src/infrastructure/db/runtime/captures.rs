@@ -70,7 +70,7 @@ impl ExperimentRepository {
         if parent.owner_id != owner {
             return Err(RuntimeError::Forbidden);
         }
-        let suffix = match &tx.inner {
+        let suffix = match tx.connection() {
             Tx::Postgres(_) => " FOR UPDATE OF c",
             Tx::Sqlite(_) => "",
         };

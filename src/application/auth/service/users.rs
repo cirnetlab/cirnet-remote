@@ -1,20 +1,9 @@
 use super::*;
-use crate::db::write::tx_query;
+use crate::db::auth::{AuthWriteError, NewUser, UserRecord};
 use uuid::Uuid;
 
-#[derive(sqlx::FromRow)]
-pub(super) struct UserRow {
-    pub(super) principal_id: String,
-    username: String,
-    display_name: String,
-    role: String,
-    pub(super) active: bool,
-    pub(super) auth_revision: i32,
-    pub(super) password_hash: String,
-}
-
-impl From<UserRow> for UserView {
-    fn from(row: UserRow) -> Self {
+impl From<UserRecord> for UserView {
+    fn from(row: UserRecord) -> Self {
         Self {
             principal_id: row.principal_id,
             username: row.username,
@@ -33,14 +22,10 @@ impl AuthService {
         display_name: Option<&str>,
     ) -> Result<UserView> {
         let mut tx = self.begin().await?;
-        let admin: Option<String> = tx_query!(
-            tx,
-            query_scalar,
-            fetch_optional,
-            "SELECT principal_id FROM auth_users WHERE role = 'ADMIN' LIMIT 1"
-        )
-        .map_err(unavailable)?;
-        if admin.is_some() {
+        if AuthRepository::admin_exists(&mut tx)
+            .await
+            .map_err(unavailable)?
+        {
             return Err(ApiError::new("BOOTSTRAP_ALREADY_COMPLETE", 409));
         }
         let display = credentials(username, password, "ADMIN", display_name)?;
@@ -86,16 +71,11 @@ impl AuthService {
         let mut tx = self.begin().await?;
         self.live_context(&mut tx, &actor.session_id).await?;
         admin(actor)?;
-        let rows: Vec<UserView> = tx_query!(
-            tx,
-            query_as,
-            fetch_all,
-            "SELECT principal_id, username, display_name, role, active
-             FROM auth_users ORDER BY username_key"
-        )
-        .map_err(unavailable)?;
+        let rows = AuthRepository::list_users(&mut tx)
+            .await
+            .map_err(unavailable)?;
         tx.commit().await.map_err(unavailable)?;
-        Ok(rows)
+        Ok(rows.into_iter().map(UserView::from).collect())
     }
 
     pub async fn update_user(
@@ -131,46 +111,24 @@ impl AuthService {
         let mut tx = self.begin().await?;
         let actor = self.locked_context(&mut tx, &actor.session_id).await?;
         admin(&actor)?;
-        let user = by_id(&mut tx, principal_id)
-            .await?
-            .ok_or_else(|| ApiError::new("USER_NOT_FOUND", 404))?;
+        let user = AuthRepository::user_by_id(&mut tx, principal_id)
+            .await
+            .map_err(unavailable)?
+            .ok_or_else(|| ApiError::new("USER_NOT_FOUND", 404))?
+            .user;
         let role = new_role.unwrap_or(&user.role);
         let active = new_active.unwrap_or(user.active);
         if user.role == "ADMIN" && user.active && (role != "ADMIN" || !active) {
-            let admins: i64 = tx_query!(
-                tx,
-                query_scalar,
-                fetch_one,
-                "SELECT COUNT(*) FROM auth_users WHERE role = 'ADMIN' AND active = TRUE"
-            )
-            .map_err(unavailable)?;
+            let admins = AuthRepository::active_admin_count(&mut tx)
+                .await
+                .map_err(unavailable)?;
             if admins <= 1 {
                 return Err(ApiError::new("LAST_ADMIN_REQUIRED", 409));
             }
         }
-        let revoked: Vec<String> = tx_query!(
-            tx,
-            query_scalar,
-            fetch_all,
-            "SELECT session_id FROM auth_sessions WHERE principal_id = $1 AND revoked = FALSE",
-            principal_id
-        )
-        .map_err(unavailable)?;
-        tx_execute!(
-            tx,
-            "UPDATE auth_sessions SET revoked = TRUE WHERE principal_id = $1",
-            principal_id
-        )
-        .map_err(unavailable)?;
-        tx_execute!(
-            tx,
-            "UPDATE auth_users SET role = $1, active = $2, auth_revision = auth_revision + 1
-            WHERE principal_id = $3",
-            role,
-            active,
-            principal_id
-        )
-        .map_err(unavailable)?;
+        let revoked = AuthRepository::update_user_access(&mut tx, principal_id, role, active)
+            .await
+            .map_err(unavailable)?;
         audit(
             &mut tx,
             actor.principal_id.as_deref(),
@@ -246,33 +204,25 @@ async fn insert_user(
     hash: &str,
 ) -> Result<UserView> {
     let principal_id = Uuid::new_v4().simple().to_string();
-    let duplicate = |error: sqlx::Error| {
-        if integrity(&error) {
-            ApiError::new("USERNAME_EXISTS", 409)
-        } else {
-            unavailable(error)
-        }
-    };
-    tx_execute!(
+    let created_at = now()?;
+    let username_key = username.to_ascii_lowercase();
+    AuthRepository::insert_user(
         tx,
-        "INSERT INTO auth_principals(principal_id, kind, created_at)
-        VALUES ($1, 'USER', $2)",
-        &principal_id,
-        now()?
+        NewUser {
+            principal_id: &principal_id,
+            username,
+            username_key: &username_key,
+            display_name: display,
+            role,
+            password_hash: hash,
+            created_at,
+        },
     )
-    .map_err(duplicate)?;
-    tx_execute!(
-        tx,
-        "INSERT INTO auth_users(principal_id, username, username_key, display_name,
-        password_hash, role, active, auth_revision) VALUES ($1, $2, $3, $4, $5, $6, TRUE, 0)",
-        &principal_id,
-        username,
-        username.to_ascii_lowercase(),
-        display,
-        hash,
-        role
-    )
-    .map_err(duplicate)?;
+    .await
+    .map_err(|error| match error {
+        AuthWriteError::IntegrityConflict => ApiError::new("USERNAME_EXISTS", 409),
+        AuthWriteError::Database => unavailable(error),
+    })?;
     audit(tx, actor, "USER_CREATED", &principal_id).await?;
     Ok(UserView {
         principal_id,
@@ -281,28 +231,4 @@ async fn insert_user(
         role: role.to_owned(),
         active: true,
     })
-}
-
-pub(super) async fn by_username(tx: &mut WriteTx, key: &str) -> Result<Option<UserRow>> {
-    tx_query!(
-        tx,
-        query_as,
-        fetch_optional,
-        "SELECT principal_id, username, display_name, role, active, auth_revision, password_hash
-         FROM auth_users WHERE username_key = $1",
-        key
-    )
-    .map_err(unavailable)
-}
-
-pub(super) async fn by_id(tx: &mut WriteTx, principal_id: &str) -> Result<Option<UserRow>> {
-    tx_query!(
-        tx,
-        query_as,
-        fetch_optional,
-        "SELECT principal_id, username, display_name, role, active, auth_revision, password_hash
-         FROM auth_users WHERE principal_id = $1",
-        principal_id
-    )
-    .map_err(unavailable)
 }

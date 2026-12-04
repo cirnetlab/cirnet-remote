@@ -12,6 +12,7 @@ name = "cirnet-remote"
 path = "src/main.rs"
 
 [dependencies]
+cirnet-database = { path = "../cirnet-database", version = "=0.1.0" }
 cirnet-contracts-native = { path = "../cirnet-contracts", version = "=0.3.0-dev.1" }
 argon2 = "=0.5.3"
 axum = { version = "=0.8.9", features = ["ws", "http1", "json", "tokio"] }
@@ -44,6 +45,3 @@ tonic-prost-build = "=0.14.2"
 
 [dev-dependencies]
 tokio-tungstenite = "=0.29.0"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

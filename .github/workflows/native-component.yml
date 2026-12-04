@@ -9,6 +9,10 @@ on:
         description: Exact Contracts commit
         required: true
         type: string
+      database_revision:
+        description: Exact Database commit (defaults to the checked-in pin)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -24,22 +28,37 @@ jobs:
     env:
       CONTRACTS_REVISION: ${{ inputs.contracts_revision || '0b535d82cbe28e2c2403c00bc288d0900eb00eb7' }}
     steps:
-      - name: Validate dependency revisions and access
-        working-directory: .
-        env:
-          DEPENDENCIES_TOKEN: ${{ secrets.CIRNET_DEPENDENCIES_READ_TOKEN || secrets.CIRNET_READ_TOKEN }}
-        run: |
-          if (!$env:DEPENDENCIES_TOKEN) { throw 'Set the CIRNET_DEPENDENCIES_READ_TOKEN Actions secret for cirnet-remote. Grant Contents read access to cirnet-contracts.' }
-          if ($env:CONTRACTS_REVISION -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected an exact Contracts commit.' }
       - uses: actions/checkout@v5
         with:
           path: cirnet-remote
           persist-credentials: false
+      - name: Validate dependency revisions and access
+        env:
+          DEPENDENCIES_TOKEN: ${{ secrets.CIRNET_DEPENDENCIES_READ_TOKEN || secrets.CIRNET_READ_TOKEN }}
+          REQUESTED_DATABASE_REVISION: ${{ inputs.database_revision }}
+        run: |
+          if (!$env:DEPENDENCIES_TOKEN) { throw 'Set the CIRNET_DEPENDENCIES_READ_TOKEN Actions secret for cirnet-remote. Grant Contents read access to cirnet-contracts and cirnet-database.' }
+          if ($env:CONTRACTS_REVISION -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected an exact Contracts commit.' }
+          $databaseRevision = $env:REQUESTED_DATABASE_REVISION
+          if (!$databaseRevision) {
+            $pin = '.github/database-revision'
+            if (!(Test-Path -LiteralPath $pin -PathType Leaf)) { throw "Pin a compatible Database commit in $pin or select one for a manual run." }
+            $databaseRevision = ([string](Get-Content -LiteralPath $pin -Raw)).Trim()
+          }
+          if ($databaseRevision -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected an exact Database commit.' }
+          "DATABASE_REVISION=$databaseRevision" >> $env:GITHUB_ENV
       - uses: actions/checkout@v5
         with:
           repository: cirnetlab/cirnet-contracts
           ref: ${{ env.CONTRACTS_REVISION }}
           path: cirnet-contracts
+          token: ${{ secrets.CIRNET_DEPENDENCIES_READ_TOKEN || secrets.CIRNET_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: cirnetlab/cirnet-database
+          ref: ${{ env.DATABASE_REVISION }}
+          path: cirnet-database
           token: ${{ secrets.CIRNET_DEPENDENCIES_READ_TOKEN || secrets.CIRNET_READ_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-node@v5
@@ -57,9 +76,13 @@ jobs:
           $contracts = Join-Path $workspace 'cirnet-contracts'
           $revision = git -C $contracts rev-parse HEAD
           if ($LASTEXITCODE -or $revision -cne $env:CONTRACTS_REVISION) { throw 'Contracts checkout differs from its pin.' }
+          $database = Join-Path $workspace 'cirnet-database'
+          $revision = git -C $database rev-parse HEAD
+          if ($LASTEXITCODE -or $revision -cne $env:DATABASE_REVISION) { throw 'Database checkout differs from its pin.' }
+          "Database source commit: $revision" >> $env:GITHUB_STEP_SUMMARY
           $env:CIRNET_ARTIFACTS_CONTEXT = @{
             owner = 'cirnet-remote-ci'
-            roots = @((Get-Location).Path, $contracts)
+            roots = @((Get-Location).Path, $contracts, $database)
           } | ConvertTo-Json -Compress
           $allocator = Join-Path $contracts 'tools/artifact-paths/cirnet_artifact_paths/artifact-paths.mjs'
           $session = node $allocator --directory (Join-Path $env:RUNNER_TEMP 'cirnet-native')

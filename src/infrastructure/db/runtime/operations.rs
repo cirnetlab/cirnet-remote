@@ -66,7 +66,7 @@ impl ExperimentRepository {
         tx: &mut WriteTx,
         key: OperationKey<'_>,
     ) -> Result<Option<OperationRow>, RuntimeError> {
-        let sql = match &tx.inner {
+        let sql = match tx.connection() {
             Tx::Postgres(_) => format!("{OPERATION_SELECT} FOR NO KEY UPDATE"),
             Tx::Sqlite(_) => OPERATION_SELECT.to_owned(),
         };
@@ -251,7 +251,7 @@ async fn lock_live_document(
 ) -> Result<(), RuntimeError> {
     // Acquire the project before the child, as project retirement does.
     // The document and its immutable revision are then rechecked in this tx.
-    let (parent_lock, child_lock) = match &tx.inner {
+    let (parent_lock, child_lock) = match tx.connection() {
         Tx::Postgres(_) => (" FOR NO KEY UPDATE OF p", " FOR NO KEY UPDATE OF d"),
         Tx::Sqlite(_) => ("", ""),
     };

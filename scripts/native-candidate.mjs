@@ -10,6 +10,7 @@ export const repositories = Object.freeze({
   remote: 'cirnet-remote',
   interface: 'cirnet-interface',
   embedded: 'cirnet-embedded-hardware',
+  database: 'cirnet-database',
 })
 
 const reserved = /^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)/i

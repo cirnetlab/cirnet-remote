@@ -1,38 +1,12 @@
 //! Typed queries over an already-migrated Remote read-only data source.
-use std::fs::{self, File};
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
-
-use sqlx::ConnectOptions;
-use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+pub use cirnet_database::DbError;
+use cirnet_database::Pool;
 
 const REVISION: &str = "0007_auth_maintenance";
-const REVISION_QUERY: &str = "SELECT version_num FROM alembic_version LIMIT 2";
-
-#[derive(Debug, thiserror::Error)]
-pub enum DbError {
-    #[error("Unsupported database URL")]
-    InvalidUrl,
-    #[error("Database unavailable")]
-    Unavailable,
-    #[error("SQLite requires a closed, consistent database copy")]
-    UnsafeSnapshot,
-    #[error("Unsupported database revision")]
-    RevisionMismatch,
-    #[error("Database read failed")]
-    QueryFailed,
-}
 
 #[derive(Clone)]
 pub struct Db {
     pool: Pool,
-}
-
-#[derive(Clone)]
-enum Pool {
-    Postgres(PgPool),
-    Sqlite(SqlitePool),
 }
 
 #[derive(sqlx::FromRow)]
@@ -127,62 +101,9 @@ impl Db {
     /// SQLite requires a closed, consistent copy for the lifetime of this
     /// handle. The immutable connection cannot detect external changes.
     pub async fn open_readonly(url: &str) -> Result<Self, DbError> {
-        let pool = if url.starts_with("sqlite:") {
-            let options = sqlite_snapshot_options(url)?;
-            let pool = SqlitePoolOptions::new()
-                .connect_with(options)
-                .await
-                .map_err(|_| DbError::Unavailable)?;
-            Pool::Sqlite(pool)
-        } else {
-            let url = if let Some(rest) = url.strip_prefix("postgresql+psycopg://") {
-                format!("postgresql://{rest}")
-            } else if url.starts_with("postgresql://") || url.starts_with("postgres://") {
-                url.to_owned()
-            } else {
-                return Err(DbError::InvalidUrl);
-            };
-            let options = url
-                .parse::<PgConnectOptions>()
-                .map_err(|_| DbError::InvalidUrl)?
-                .options([("default_transaction_read_only", "on")])
-                .disable_statement_logging();
-            let pool = PgPoolOptions::new()
-                .after_connect(|connection, _| {
-                    Box::pin(async move {
-                        let read_only: bool = sqlx::query_scalar(
-                            "SELECT current_setting('transaction_read_only')::boolean",
-                        )
-                        .fetch_one(connection)
-                        .await?;
-                        if !read_only {
-                            return Err(sqlx::Error::Protocol(
-                                "Remote shadow database connection is not read-only".into(),
-                            ));
-                        }
-                        Ok(())
-                    })
-                })
-                .connect_with(options)
-                .await
-                .map_err(|_| DbError::Unavailable)?;
-            Pool::Postgres(pool)
-        };
-        let db = Self { pool };
-        db.require_revision().await?;
-        Ok(db)
-    }
-
-    async fn require_revision(&self) -> Result<(), DbError> {
-        let revisions: Vec<String> = match &self.pool {
-            Pool::Postgres(pool) => sqlx::query_scalar(REVISION_QUERY).fetch_all(pool).await,
-            Pool::Sqlite(pool) => sqlx::query_scalar(REVISION_QUERY).fetch_all(pool).await,
-        }
-        .map_err(|_| DbError::RevisionMismatch)?;
-        if revisions.as_slice() != [REVISION] {
-            return Err(DbError::RevisionMismatch);
-        }
-        Ok(())
+        let pool = Pool::open_readonly(url).await?;
+        pool.require_alembic_revision(REVISION).await?;
+        Ok(Self { pool })
     }
 
     pub async fn session_by_token_hash(
@@ -281,65 +202,15 @@ impl Db {
     }
 }
 
-fn sqlite_snapshot_options(url: &str) -> Result<SqliteConnectOptions, DbError> {
-    // SQLAlchemy's third slash separates the driver from the filename.
-    // SQLx uses two slashes and treats the remaining path verbatim.
-    let url = match url.strip_prefix("sqlite:///") {
-        Some(filename) => format!("sqlite://{filename}"),
-        None => url.to_owned(),
-    };
-    let options = url
-        .parse::<SqliteConnectOptions>()
-        .map_err(|_| DbError::InvalidUrl)?;
-    let path = fs::canonicalize(options.get_filename()).map_err(|_| DbError::Unavailable)?;
-    if !path.is_file() {
-        return Err(DbError::Unavailable);
-    }
-
-    let wal = sidecar(&path, "-wal");
-    if sidecar_size(&wal)? != 0 {
-        return Err(DbError::UnsafeSnapshot);
-    }
-    let journal = sidecar(&path, "-journal");
-    if sidecar_size(&journal)? != 0 {
-        let mut header = [0u8; 8];
-        File::open(journal)
-            .and_then(|mut file| file.read_exact(&mut header))
-            .map_err(|_| DbError::UnsafeSnapshot)?;
-        // SQLite PERSIST mode can retain a journal whose header was zeroed
-        // at commit. A nonzero header requires recovery before copying.
-        if header != [0; 8] {
-            return Err(DbError::UnsafeSnapshot);
-        }
-    }
-    Ok(options
-        .read_only(true)
-        .create_if_missing(false)
-        .in_memory(false)
-        .immutable(true)
-        .pragma("query_only", "ON")
-        .disable_statement_logging())
-}
-
-fn sidecar(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(suffix);
-    name.into()
-}
-
-fn sidecar_size(path: &Path) -> Result<u64, DbError> {
-    match fs::metadata(path) {
-        Ok(metadata) if metadata.is_file() => Ok(metadata.len()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
-        _ => Err(DbError::UnsafeSnapshot),
-    }
-}
-
 #[cfg(test)]
 mod readonly_tests;
 
 pub(crate) mod write;
 pub use write::{WriteDb, WriteTx};
+
+pub(crate) mod assignments;
+pub(crate) mod auth;
+pub(crate) mod projects;
 
 pub mod migrations;
 

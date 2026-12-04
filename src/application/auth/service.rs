@@ -5,10 +5,7 @@ mod users;
 use super::{SessionContext, context_from_row};
 use crate::{
     config::Config,
-    db::{
-        WriteDb, WriteTx,
-        write::{Tx, tx_execute},
-    },
+    db::{WriteDb, WriteTx, auth::AuthRepository},
     error::ApiError,
 };
 use argon2::{
@@ -28,11 +25,10 @@ use tokio::sync::{Mutex, Semaphore};
 
 type Result<T> = std::result::Result<T, ApiError>;
 const ROLES: &[&str] = &["STUDENT", "INSTRUCTOR", "ADMIN"];
-const AUTH_LOCK: i64 = i64::from_be_bytes(*b"CIRNETAU");
 
 #[derive(Clone)]
 pub struct AuthService {
-    db: WriteDb,
+    repository: AuthRepository,
     config: Config,
     dummy_hash: String,
     maintenance_after: Arc<Mutex<Option<(f64, String)>>>,
@@ -50,7 +46,7 @@ pub struct SessionChange {
     pub revoked_session_ids: Vec<String>,
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize)]
 pub struct UserView {
     pub principal_id: String,
     pub username: String,
@@ -77,7 +73,7 @@ impl AuthService {
         }
         let dummy_hash = password_job(|| password_hash(&random_token()?)).await?;
         Ok(Self {
-            db,
+            repository: AuthRepository::new(db),
             config,
             dummy_hash,
             maintenance_after: Arc::new(Mutex::new(None)),
@@ -85,12 +81,12 @@ impl AuthService {
     }
 
     pub async fn current(&self, cookie: Option<&str>) -> Result<Option<SessionContext>> {
-        super::current(&self.db.reads(), cookie, &self.config).await
+        super::current(&self.repository.reads(), cookie, &self.config).await
     }
 
     pub async fn session_active(&self, session_id: &str) -> Result<bool> {
         let row = self
-            .db
+            .repository
             .reads()
             .session_by_id(session_id)
             .await
@@ -129,18 +125,7 @@ impl AuthService {
     }
 
     async fn begin(&self) -> Result<WriteTx> {
-        let mut tx = self.db.begin().await.map_err(unavailable)?;
-        // SQLite starts with a writer lock. PostgreSQL serializes the global
-        // auth predicates (last admin, bootstrap and bucket capacity) without
-        // replacing the same-transaction session/parent row fences.
-        if let Tx::Postgres(connection) = &mut tx.inner {
-            sqlx::query("SELECT pg_advisory_xact_lock($1)")
-                .bind(AUTH_LOCK)
-                .execute(&mut **connection)
-                .await
-                .map_err(unavailable)?;
-        }
-        Ok(tx)
+        self.repository.begin().await.map_err(unavailable)
     }
 
     async fn live_context(&self, tx: &mut WriteTx, id: &str) -> Result<SessionContext> {
@@ -158,17 +143,9 @@ impl AuthService {
 }
 
 async fn audit(tx: &mut WriteTx, actor: Option<&str>, action: &str, subject: &str) -> Result<()> {
-    tx_execute!(
-        tx,
-        "INSERT INTO auth_audit(occurred_at, actor_id, action, subject_id)
-                     VALUES ($1, $2, $3, $4)",
-        now()?,
-        actor,
-        action,
-        subject
-    )
-    .map_err(unavailable)?;
-    Ok(())
+    AuthRepository::audit(tx, now()?, actor, action, subject)
+        .await
+        .map_err(unavailable)
 }
 
 fn unavailable<T>(_: T) -> ApiError {
@@ -254,17 +231,4 @@ fn password_matches(password: &str, encoded: &str, rehash: bool) -> Result<(bool
         None
     };
     Ok((true, updated))
-}
-
-fn integrity(error: &sqlx::Error) -> bool {
-    use sqlx::error::ErrorKind;
-    error.as_database_error().is_some_and(|error| {
-        matches!(
-            error.kind(),
-            ErrorKind::UniqueViolation
-                | ErrorKind::ForeignKeyViolation
-                | ErrorKind::NotNullViolation
-                | ErrorKind::CheckViolation
-        )
-    })
 }

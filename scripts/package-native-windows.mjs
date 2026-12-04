@@ -134,10 +134,10 @@ function copySelectedLicense(role, relative, destination) {
   copy(source, destination)
 }
 copySelectedLicense('contracts', 'packages/public-sdk/LICENSE', 'licenses/contracts/public-sdk/LICENSE')
-for (const role of ['remote', 'hardware', 'simulator', 'interface', 'embedded']) {
+for (const role of ['remote', 'hardware', 'simulator', 'interface', 'embedded', 'database']) {
   copySelectedLicense(role, 'LICENSE', `licenses/${role}.txt`)
   copySelectedLicense(role, 'LICENSING.md', `licenses/${role}/LICENSING.md`)
-  const required = role === 'embedded'
+  const required = role === 'embedded' || role === 'database'
     ? ['GPL-3.0.txt']
     : role === 'remote'
       ? ['GPL-3.0.txt', 'AGPL-3.0.txt', 'Apache-2.0.txt']

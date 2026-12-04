@@ -20,7 +20,8 @@ if ([bool]$QualifiedSimulatorCandidate -ne [bool]$QualifiedSimulatorManifestSha2
 $workspace = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $repoNames = @(
     'cirnet-contracts', 'cirnet-simulator', 'cirnet-hardware',
-    'cirnet-remote', 'cirnet-interface', 'cirnet-embedded-hardware'
+    'cirnet-remote', 'cirnet-interface', 'cirnet-embedded-hardware',
+    'cirnet-database'
 )
 $roots = @($repoNames | ForEach-Object { Join-Path $workspace $_ })
 $allocator = Join-Path $roots[0] 'tools/artifact-paths/cirnet_artifact_paths/artifact-paths.mjs'

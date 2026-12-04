@@ -397,7 +397,7 @@ impl ExperimentRepository {
         let Some(capture_id) = value.get("capture_id").and_then(Value::as_str) else {
             return Ok(());
         };
-        let suffix = match &tx.inner {
+        let suffix = match tx.connection() {
             Tx::Postgres(_) => " FOR UPDATE",
             Tx::Sqlite(_) => "",
         };
@@ -516,7 +516,7 @@ async fn lock_experiment(
     tx: &mut WriteTx,
     id: &str,
 ) -> Result<Option<ExperimentRow>, RuntimeError> {
-    let suffix = match &tx.inner {
+    let suffix = match tx.connection() {
         Tx::Postgres(_) => " FOR NO KEY UPDATE",
         Tx::Sqlite(_) => "",
     };
@@ -526,11 +526,11 @@ async fn lock_experiment(
 }
 
 async fn lock_station(tx: &mut WriteTx, station: &str) -> Result<(), RuntimeError> {
-    if let Tx::Postgres(connection) = &mut tx.inner {
+    if let Tx::Postgres(connection) = tx.connection() {
         sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
             .bind(STATION_LOCK_NAMESPACE)
             .bind(station)
-            .execute(&mut **connection)
+            .execute(connection)
             .await?;
     }
     Ok(())

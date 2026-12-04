@@ -275,6 +275,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cirnet-database"
+version = "0.1.0"
+dependencies = [
+ "percent-encoding",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "cirnet-remote-native"
 version = "0.3.0-dev.1"
 dependencies = [
@@ -282,6 +295,7 @@ dependencies = [
  "axum",
  "base64",
  "cirnet-contracts-native",
+ "cirnet-database",
  "futures-util",
  "http",
  "hyper-util",
@@ -304,7 +318,6 @@ dependencies = [
  "tungstenite",
  "url",
  "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

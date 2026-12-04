@@ -4,6 +4,11 @@
 
 ## Unreleased
 
+- Use independently versioned CIRNET Database pools, transaction mechanics,
+  locks and migration coordination. Remote keeps its existing schema, seven
+  migrations and scheduler ownership. Auth, Projects and Assignments use
+  typed Remote persistence adapters.
+
 - Consolidate Remote fixtures by domain, restore frozen database inputs instead of running retired Python implementations, and run canonical graph regressions in component CI.
 - Remove unused editor sample artwork and preserve the historical sources by revision and digest.
 - Use canonical circuit references for Assignment 3.0 and preserve authorized assignment revisions during Virtual Digital execution.

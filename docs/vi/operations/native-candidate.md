@@ -2,14 +2,17 @@
 
 [English](../../en/operations/native-candidate.md)
 
-Remote quản lý việc chọn đầu vào phát hành. Nguồn thế hệ mới dùng dải phiên bản
-`0.3.0-dev.N`. Contracts quản lý phiên bản giao thức. Bản đã đóng gói ở trạng
+Remote quản lý việc chọn đầu vào phát hành. Bản ứng viên sản phẩm dùng dải phiên bản
+`0.3.0-dev.N`. Crate Database có phiên bản riêng được ghim trong `Cargo.toml`
+của Remote. Contracts quản lý phiên bản giao thức. Bản đã đóng gói ở trạng
 thái ứng viên phát triển. Khi chấp nhận ứng viên, lưu phạm vi kiểm tra và SHA-256
 của manifest. Công bố bản phát hành là thao tác riêng.
 
 ## Build từ bộ nguồn đã chốt
 
-Đặt sáu checkout thế hệ mới cạnh nhau. Chạy PowerShell 7.4+ trong môi trường
+Đặt `cirnet-remote`, `cirnet-contracts`, `cirnet-database`, `cirnet-simulator`,
+`cirnet-hardware`, `cirnet-interface` và `cirnet-embedded-hardware` cạnh nhau.
+Chạy PowerShell 7.4+ trong môi trường
 MSVC Developer dành cho x64, với Rust theo cấu hình của repo, Node.js 26.12.1,
 CMake và Windows SDK. Chọn một thư mục đầu ra có sẵn theo đường dẫn tuyệt
 đối, nằm ngoài các checkout.
@@ -32,7 +35,8 @@ Khi checkout Contracts cục bộ đang ở commit kích hoạt Foundation, thê
 đầy đủ trong bản chọn Foundation đã kiểm chứng. Commit phải có sẵn cục bộ.
 Công cụ lập danh mục và chuẩn bị cây nguồn của commit đó mà không chuyển
 checkout hiện tại. Dùng checkout downstream sạch đã chọn để kiểm chứng.
-Hardware và Remote biên dịch với Contracts trong phiên đó. SDK của Interface
+Hardware và Remote biên dịch với Contracts đã dàn dựng. Remote cũng biên dịch
+với Database đã dàn dựng. SDK của Interface
 được sinh với OpenAPI xuất từ Remote vừa build. Gói nguồn Embedded Hardware
 ghi schema giao thức FPGA đã chọn của Contracts. Dùng `-Offline` khi cache đã
 có các phụ thuộc Rust và npm theo lockfile.

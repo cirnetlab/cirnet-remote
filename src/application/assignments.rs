@@ -6,11 +6,11 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use cirnet_contracts_native::validation::{Registry, ValidationError};
 use serde_json::{Map, Value, json};
-use sqlx::types::Json;
 
 use crate::auth::{self, SessionContext};
 use crate::config::Config;
-use crate::db::write::{Tx, tx_execute, tx_query};
+use crate::db::assignments::{self as store, Head, InsertError};
+use crate::db::auth::AuthRepository;
 use crate::db::{WriteDb, WriteTx};
 use crate::error::ApiError;
 
@@ -18,10 +18,6 @@ const MAX_REVISION: i64 = 9_007_199_254_740_991;
 const MAX_DEFINITION_BYTES: usize = 2_000_000;
 const DEFINITION_VERSION: &str = "3.0";
 const GRAPH_VERSION: &str = "1.3";
-const HEAD_COLUMNS: &str = "CAST(d.sequence AS BIGINT) AS sequence, d.assignment_id, a.owner_id,
-    d.revision, d.published_revision, a.published, a.feedback_policy, d.created_at, d.updated_at";
-const HEAD_JOIN: &str =
-    "FROM assignment_documents d JOIN lab_assignment_access a ON a.assignment_id = d.assignment_id";
 
 #[derive(Clone)]
 pub struct AssignmentService {
@@ -34,27 +30,6 @@ pub struct AssignmentService {
 pub struct AssignmentSnapshot {
     pub definition: Value,
     pub revision: i64,
-}
-
-#[derive(sqlx::FromRow)]
-struct Head {
-    sequence: i64,
-    assignment_id: String,
-    owner_id: String,
-    revision: i64,
-    published_revision: Option<i64>,
-    published: bool,
-    feedback_policy: String,
-    created_at: f64,
-    updated_at: f64,
-}
-
-#[derive(sqlx::FromRow)]
-struct ListedHead {
-    #[sqlx(flatten)]
-    head: Head,
-    title: Option<String>,
-    graph_version: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -132,37 +107,12 @@ impl AssignmentService {
         let time = now()?;
         let (mut tx, current) = self.begin_actor(context, true).await?;
         let actor = Actor::from_context(&current)?;
-        tx_execute!(
-            &mut tx,
-            "INSERT INTO lab_assignments (assignment_id, payload) VALUES ($1, $2)",
-            id,
-            Json(definition),
-        )
-        .map_err(|error| {
-            if error
-                .as_database_error()
-                .is_some_and(|e| e.is_unique_violation())
-            {
-                ApiError::new("ASSIGNMENT_EXISTS", 409)
-            } else {
-                internal(error)
-            }
-        })?;
-        tx_execute!(
-            &mut tx, "INSERT INTO lab_assignment_access (assignment_id, owner_id, published, feedback_policy)
-             VALUES ($1, $2, FALSE, 'observed_only')",
-            id, actor.principal,
-        ).map_err(internal)?;
-        insert_revision(&mut tx, id, 1, definition, actor.principal, time).await?;
-        tx_execute!(
-            &mut tx,
-            "INSERT INTO assignment_documents
-                 (assignment_id, revision, published_revision, created_at, updated_at)
-             VALUES ($1, 1, NULL, $2, $2)",
-            id,
-            time,
-        )
-        .map_err(internal)?;
+        store::insert(&mut tx, id, definition, actor.principal, time)
+            .await
+            .map_err(|error| match error {
+                InsertError::Exists => ApiError::new("ASSIGNMENT_EXISTS", 409),
+                InsertError::Database(error) => internal(error),
+            })?;
         audit(&mut tx, actor.principal, "ASSIGNMENT_CREATED", id).await?;
         let row = head(&mut tx, id, false).await?;
         let result = document(&mut tx, &row).await?;
@@ -197,34 +147,15 @@ impl AssignmentService {
         let (mut tx, current) = self.begin_actor(context, true).await?;
         let actor = Actor::from_context(&current)?;
         let after = decode_cursor(cursor, actor.principal)?;
-        let (title, version, graph) = match &tx.inner {
-            Tx::Postgres(_) => (
-                "r.definition->>'title'",
-                "r.definition->>'schema_version'",
-                "r.definition->'reference_design_graph'->>'schema_version'",
-            ),
-            Tx::Sqlite(_) => (
-                "json_extract(r.definition, '$.title')",
-                "json_extract(r.definition, '$.schema_version')",
-                "json_extract(r.definition, '$.reference_design_graph.schema_version')",
-            ),
-        };
-        let sql = format!(
-            "SELECT {HEAD_COLUMNS}, {title} AS title, {graph} AS graph_version {HEAD_JOIN}
-             JOIN assignment_revisions r ON r.assignment_id = d.assignment_id AND r.revision = d.revision
-             WHERE d.sequence > $1 AND ($2 OR a.owner_id = $3) AND ({version}) = '{DEFINITION_VERSION}'
-             ORDER BY d.sequence LIMIT $4"
-        );
-        let rows: Vec<ListedHead> = tx_query!(
+        let rows = store::list_authoring_heads(
             &mut tx,
-            query_as,
-            fetch_all,
-            &sql,
-            after,
-            actor.role == "ADMIN",
             actor.principal,
+            actor.role == "ADMIN",
+            DEFINITION_VERSION,
+            after,
             (limit + 1) as i64,
         )
+        .await
         .map_err(internal)?;
         let cursor = (rows.len() > limit)
             .then(|| encode_cursor(actor.principal, rows[limit - 1].head.sequence));
@@ -302,36 +233,23 @@ impl AssignmentService {
             Some(false) => None,
             None => old.published_revision,
         };
-        let matched: Option<i64> = tx_query!(
-            &mut tx, query_scalar, fetch_optional,
-            "UPDATE assignment_documents SET revision = $1, published_revision = $2, updated_at = $3
-             WHERE assignment_id = $4 AND revision = $5 RETURNING revision",
-            revision, selection, time, id, base,
-        )
-        .map_err(internal)?;
-        if matched.is_none() {
+        if !store::advance_head(&mut tx, id, base, revision, selection, time)
+            .await
+            .map_err(internal)?
+        {
             return Err(revision_conflict(head(&mut tx, id, false).await?.revision));
         }
-        insert_revision(&mut tx, id, revision, definition, actor.principal, time).await?;
+        store::insert_revision(&mut tx, id, revision, definition, actor.principal, time)
+            .await
+            .map_err(internal)?;
         let (action, admin_action) = if let Some(published) = published {
             let policy = value
                 .get("feedback_policy")
                 .and_then(Value::as_str)
                 .unwrap_or(&old.feedback_policy);
-            tx_execute!(
-                &mut tx,
-                "UPDATE lab_assignment_access SET published = $1, feedback_policy = $2 WHERE assignment_id = $3",
-                published, policy, id,
-            ).map_err(internal)?;
-            if published {
-                tx_execute!(
-                    &mut tx,
-                    "UPDATE lab_assignments SET payload = $1 WHERE assignment_id = $2",
-                    Json(definition),
-                    id,
-                )
+            store::update_publication(&mut tx, id, policy, published.then_some(definition))
+                .await
                 .map_err(internal)?;
-            }
             ("ASSIGNMENT_PUBLICATION", "ASSIGNMENT_ADMIN_PUBLICATION")
         } else {
             ("ASSIGNMENT_UPDATED", "ASSIGNMENT_ADMIN_UPDATED")
@@ -361,8 +279,7 @@ impl AssignmentService {
     pub async fn list_disclosed(&self, context: &SessionContext) -> Result<Value, ApiError> {
         let (mut tx, current) = self.begin_actor(context, false).await?;
         let actor = Actor::from_context(&current)?;
-        let sql = format!("SELECT {HEAD_COLUMNS} {HEAD_JOIN} ORDER BY d.assignment_id");
-        let rows: Vec<Head> = tx_query!(&mut tx, query_as, fetch_all, &sql).map_err(internal)?;
+        let rows = store::list_heads(&mut tx).await.map_err(internal)?;
         let mut result = Vec::new();
         for row in &rows {
             if let Some(revision) = actor.selected_revision(row) {
@@ -383,17 +300,12 @@ impl AssignmentService {
         id: &str,
     ) -> Result<AssignmentSnapshot, ApiError> {
         let mut tx = self.db.begin().await.map_err(internal)?;
-        let user: Option<(String, bool)> = tx_query!(
-            &mut tx,
-            query_as,
-            fetch_optional,
-            "SELECT role, active FROM auth_users WHERE principal_id = $1",
-            owner,
-        )
-        .map_err(internal)?;
+        let user = AuthRepository::user_access(&mut tx, owner)
+            .await
+            .map_err(internal)?;
         let (role, authenticated) = match &user {
-            Some((role, true)) => (role.as_str(), true),
-            Some((_, false)) => return Err(forbidden()),
+            Some(user) if user.active => (user.role.as_str(), true),
+            Some(_) => return Err(forbidden()),
             None => ("STUDENT", false),
         };
         let actor = Actor {
@@ -475,60 +387,23 @@ impl AssignmentService {
 }
 
 async fn head(tx: &mut WriteTx, id: &str, lock: bool) -> Result<Head, ApiError> {
-    let suffix = if lock && matches!(&tx.inner, Tx::Postgres(_)) {
-        " FOR UPDATE OF d, a"
-    } else {
-        ""
-    };
-    let sql = format!("SELECT {HEAD_COLUMNS} {HEAD_JOIN} WHERE d.assignment_id = $1{suffix}");
-    tx_query!(tx, query_as, fetch_optional, &sql, id)
+    store::head(tx, id, lock)
+        .await
         .map_err(internal)?
         .ok_or_else(|| ApiError::new("ASSIGNMENT_NOT_FOUND", 404))
 }
 
 async fn definition(tx: &mut WriteTx, id: &str, revision: i64) -> Result<Value, ApiError> {
-    let value: Option<Json<Value>> = tx_query!(
-        tx,
-        query_scalar,
-        fetch_optional,
-        "SELECT definition FROM assignment_revisions WHERE assignment_id = $1 AND revision = $2",
-        id,
-        revision,
-    )
-    .map_err(internal)?;
-    value
-        .map(|Json(value)| value)
+    store::definition(tx, id, revision)
+        .await
+        .map_err(internal)?
         .ok_or_else(|| ApiError::new("ASSIGNMENT_REVISION_NOT_FOUND", 404))
 }
 
-async fn insert_revision(
-    tx: &mut WriteTx,
-    id: &str,
-    revision: i64,
-    definition: &Value,
-    author: &str,
-    time: f64,
-) -> Result<(), ApiError> {
-    tx_execute!(
-        tx,
-        "INSERT INTO assignment_revisions (assignment_id, revision, definition, saved_by, saved_at)
-         VALUES ($1, $2, $3, $4, $5)",
-        id,
-        revision,
-        Json(definition),
-        author,
-        time,
-    )
-    .map_err(internal)?;
-    Ok(())
-}
-
 async fn audit(tx: &mut WriteTx, actor: &str, action: &str, id: &str) -> Result<(), ApiError> {
-    tx_execute!(
-        tx, "INSERT INTO auth_audit (occurred_at, actor_id, action, subject_id) VALUES ($1, $2, $3, $4)",
-        now()?, actor, action, id,
-    ).map_err(internal)?;
-    Ok(())
+    AuthRepository::audit(tx, now()?, Some(actor), action, id)
+        .await
+        .map_err(internal)
 }
 
 async fn admin_audit(

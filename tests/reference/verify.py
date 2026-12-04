@@ -279,8 +279,11 @@ def main():
     contracts = Path(os.environ.get("CIRNET_CONTRACTS_ROOT", ROOT.parent / "cirnet-contracts"))
     contracts = contracts.resolve(strict=True)
     allocator = contracts / "tools/artifact-paths/artifact-paths.mjs"
+    roots = [ROOT, contracts]
+    if not args.prepare_only:
+        roots.append(ROOT.parent / "cirnet-database")
     context = os.environ.get("CIRNET_ARTIFACTS_CONTEXT") or json.dumps(
-        {"owner": "cirnet-remote-regression", "roots": list(map(str, [ROOT, contracts]))}
+        {"owner": "cirnet-remote-regression", "roots": list(map(str, roots))}
     )
     env = dict(os.environ, CIRNET_ARTIFACTS_CONTEXT=context, CIRNET_CONTRACTS_ROOT=str(contracts))
     session = Path(run(["node", allocator], env=env, capture=True).strip())

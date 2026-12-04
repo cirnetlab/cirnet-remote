@@ -2,15 +2,15 @@
 
 [English](../../en/contributing/verification.md)
 
-Workflow kiểm chứng thành phần Windows x64 chạy khi push lên `master` với commit chính xác của Contracts được ghim trong workflow. Có thể chọn lại commit khi chạy thủ công. Workflow ứng viên native Windows x64 vẫn chạy thủ công với các commit thành phần được chỉ định.
+Workflow kiểm chứng thành phần Windows x64 chạy khi push lên `master`. Workflow chọn đúng commit Contracts được ghim trong workflow và commit Database trong `.github/database-revision`. Có thể thay các ghim này khi chạy thủ công. Workflow ứng viên native Windows x64 chạy thủ công và yêu cầu commit chính xác cho từng phụ thuộc, gồm cả Database.
 
 Workflow thành phần mặc định chọn mã nguồn sản phẩm Contracts của Foundation
 `1.0.0-candidate.2` đã qua kiểm chứng. Khi tạo ứng viên, trình build lấy gói
 cấp phát artifact từ revision Contracts đã chọn và hỗ trợ cấu trúc gói cũ.
 
-Tạo Actions secret `CIRNET_DEPENDENCIES_READ_TOKEN` trong [cài đặt tổ chức cirnetlab](https://github.com/organizations/cirnetlab/settings/secrets/actions). Chọn **Selected repositories** và thêm các repo chạy workflow. Dùng fine-grained token có resource owner là `cirnetlab` và quyền `Contents: read` trên các repo private được liệt kê bên dưới. Workflow thành phần cần `cirnet-contracts`. Workflow ứng viên native thủ công cần thêm `cirnet-simulator` và `cirnet-embedded-hardware`. Để giữ phạm vi token dùng chung cho CI thành phần, dùng secret cùng tên ở cấp repo Remote với các quyền mà workflow ứng viên cần.
+Tạo Actions secret `CIRNET_DEPENDENCIES_READ_TOKEN` trong [cài đặt tổ chức cirnetlab](https://github.com/organizations/cirnetlab/settings/secrets/actions). Chọn **Selected repositories** và thêm các repo chạy workflow. Dùng fine-grained token có resource owner là `cirnetlab` và quyền `Contents: read` trên các repo phụ thuộc private. Workflow thành phần cần `cirnet-contracts` và `cirnet-database`. Workflow ứng viên native thủ công cần thêm `cirnet-simulator` và `cirnet-embedded-hardware`. Để giữ phạm vi token dùng chung cho CI thành phần, dùng secret cùng tên ở cấp repo Remote với các quyền mà workflow ứng viên cần.
 
-Cấp phiên bên ngoài bằng công cụ phân bổ artifact của Contracts. Đặt đích Cargo, tệp cơ sở dữ liệu và nhật ký tại đó. Đặt CIRNET_CONTRACTS_ROOT thành checkout Contracts đã chọn rồi chạy cargo fmt --all --check và cargo test --locked. Để kiểm chứng CLI chuyển đổi cơ sở dữ liệu, đặt CIRNET_REMOTE_CLI_DIR thành thư mục mới trong phiên rồi chạy cargo test --locked --test cli -- --ignored.
+Cấp phiên bên ngoài bằng công cụ phân bổ artifact của Contracts và đưa các checkout Remote, Contracts và Database vào danh sách thư mục nguồn. Đặt đích Cargo, tệp cơ sở dữ liệu và nhật ký tại đó. Đặt `CIRNET_CONTRACTS_ROOT` thành checkout Contracts đã chọn rồi chạy `cargo fmt --all --check` và `cargo test --locked`. Để kiểm chứng CLI chuyển đổi cơ sở dữ liệu, đặt `CIRNET_REMOTE_CLI_DIR` thành thư mục mới trong phiên rồi chạy `cargo test --locked --test cli -- --ignored`.
 
 ## Fixture hồi quy legacy
 

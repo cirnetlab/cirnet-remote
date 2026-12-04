@@ -149,14 +149,18 @@ data into the first login.
 
 ## Backup, rollback and verification
 
-Before upgrading a deployed database, stop API writers and make a verified
-backup. For SQLite use the SQLite backup API (or `.backup`), not a live file copy;
-open the backup and run `PRAGMA integrity_check`, then rehearse the migration on
-that copy. For PostgreSQL use `pg_dump` and restore into a separate database,
-run the migration and verify record/operation/lease counts before switching.
-Keep capture files and their metadata together. Downgrade intentionally refuses
-to delete identities; rollback means restoring the verified pre-upgrade database
-and matching capture backup while writers remain stopped.
+Pause writes before cutover and confirm active Lab work has settled under the
+existing scheduler authority. Use the selected [CIRNET Database operations guide](https://github.com/cirnetlab/cirnet-database#operating-commands)
+for a consistent SQLite snapshot or PostgreSQL dump. Record the schema revision
+and the relative path, size and SHA-256 of every paired NCAP payload while
+writers are stopped. Rehearse the native Remote `--migrate` and `--check` commands
+on isolated restores. Verify record, operation and lease counts, then check
+capture catalog associations, lengths and digests before switching.
+
+Downgrade intentionally refuses to delete identities. After cutover, keep both
+recovery sets and pause writes again before making a rollback decision. Account
+for every accepted post-cutover write. Verify a replay or reconciliation before
+switching back to the previous compatible implementation.
 
 The [2026-10-16 release evidence](https://github.com/CIRNETLAB/CIRNET-Remote/blob/8ad610d445fa3ad6eddfd56eaa6bc91e690b52ca/docs/verification/2026-10-16-w8-release.md) records
 SQLite migration/restart and 16 actual PostgreSQL 18.6 cases, including

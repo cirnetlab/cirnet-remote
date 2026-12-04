@@ -2,15 +2,15 @@
 
 [Tiếng Việt](../../vi/contributing/verification.md)
 
-The Windows x64 component workflow runs on pushes to `master` with the exact Contracts commit pinned in the workflow. Manual component runs can override that commit. The Windows x64 native candidate workflow remains a manual release-verification step with explicit component commits.
+The Windows x64 component workflow runs on pushes to `master`. It selects the exact Contracts commit in the workflow and the exact Database commit in `.github/database-revision`. Manual component runs can override those pins. The manual Windows x64 native candidate workflow requires an exact commit for each dependency, including Database.
 
 The component default selects the production Contracts source of qualified
 Foundation `1.0.0-candidate.2`. Candidate assembly uses the allocator package
 from the selected Contracts source and accepts its historical package location.
 
-Create the Actions secret `CIRNET_DEPENDENCIES_READ_TOKEN` in [the cirnetlab organization settings](https://github.com/organizations/cirnetlab/settings/secrets/actions) with **Selected repositories** access. Include the repositories that run the workflows. Use a fine-grained token owned by `cirnetlab` with `Contents: read` on the private dependencies listed below. The component workflow needs `cirnet-contracts`. The manual native candidate workflow also needs `cirnet-simulator` and `cirnet-embedded-hardware`. To keep the shared token limited to component CI, use a Remote repository secret with the same name and the required candidate permissions.
+Create the Actions secret `CIRNET_DEPENDENCIES_READ_TOKEN` in [the cirnetlab organization settings](https://github.com/organizations/cirnetlab/settings/secrets/actions) with **Selected repositories** access. Include the repositories that run the workflows. Use a fine-grained token owned by `cirnetlab` with `Contents: read` on the private dependencies. The component workflow needs `cirnet-contracts` and `cirnet-database`. The manual native candidate workflow also needs `cirnet-simulator` and `cirnet-embedded-hardware`. To keep the shared token limited to component CI, use a Remote repository secret with the same name and the required candidate permissions.
 
-Allocate an external session with the Contracts artifact allocator. Place Cargo targets, database files and logs there. Set CIRNET_CONTRACTS_ROOT to the selected Contracts checkout and run cargo fmt --all --check and cargo test --locked. For CLI migration verification, set CIRNET_REMOTE_CLI_DIR to a new directory inside that session and run cargo test --locked --test cli -- --ignored.
+Allocate an external session with the Contracts artifact allocator and include the Remote, Contracts and Database checkouts in its roots. Place Cargo targets, database files and logs there. Set `CIRNET_CONTRACTS_ROOT` to the selected Contracts checkout and run `cargo fmt --all --check` and `cargo test --locked`. For CLI migration verification, set `CIRNET_REMOTE_CLI_DIR` to a new directory inside that session and run `cargo test --locked --test cli -- --ignored`.
 
 ## Regression fixtures
 

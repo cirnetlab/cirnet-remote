@@ -157,15 +157,18 @@ sở hữu `legacy-system` và cần gán chủ, công bố tường minh. Tài 
 
 ## Sao lưu, quay lui và kiểm chứng
 
-Trước khi nâng cấp cơ sở dữ liệu đang triển khai, dừng các tiến trình API ghi và
-tạo bản sao lưu đã xác minh. Với SQLite, dùng API sao lưu SQLite hoặc `.backup`
-để sao lưu nhất quán. Mở bản sao và chạy `PRAGMA integrity_check`, rồi diễn tập
-migration trên bản đó. Với PostgreSQL, dùng `pg_dump` và khôi phục vào cơ sở dữ
-liệu riêng. Chạy migration và kiểm số lượng bản ghi, thao tác và quyền giữ trạm
-trước khi chuyển đổi. Giữ tệp bản thu cùng siêu dữ liệu. Hạ phiên bản không cho
-phép xóa danh tính. Để quay lui, giữ các tiến trình ghi ở trạng thái dừng và
-khôi phục cơ sở dữ liệu trước nâng cấp cùng bản sao lưu bản thu tương ứng đã xác
-minh.
+Tạm dừng ghi trước cutover và xác nhận công việc Lab đang chạy đã ổn định dưới
+thẩm quyền điều phối hiện có. Dùng [hướng dẫn vận hành CIRNET Database](https://github.com/cirnetlab/cirnet-database#operating-commands)
+đã chọn để tạo snapshot SQLite nhất quán hoặc bản dump PostgreSQL. Ghi lại
+revision schema, đường dẫn tương đối, kích thước và SHA-256 của từng tệp NCAP
+đi kèm khi các tiến trình ghi đã dừng. Diễn tập lệnh native Remote `--migrate`
+và `--check` trên bản phục hồi cách ly. Kiểm số lượng bản ghi, thao tác, quyền
+giữ trạm cùng liên kết catalog, độ dài và digest của các bản thu.
+
+Hạ phiên bản không cho phép xóa danh tính. Sau cutover, giữ cả hai bộ phục hồi
+và tạm dừng ghi trước khi quyết định quay lui. Kiểm kê tất cả lần ghi đã được
+chấp nhận sau cutover. Kiểm chứng việc phát lại hoặc hợp nhất dữ liệu trước khi
+chuyển về phiên bản triển khai tương thích trước đó.
 
 [Bằng chứng phát hành ngày 2026-10-16](https://github.com/CIRNETLAB/CIRNET-Remote/blob/8ad610d445fa3ad6eddfd56eaa6bc91e690b52ca/docs/verification/2026-10-16-w8-release.md)
 ghi migration/khởi động lại SQLite và 16 ca PostgreSQL 18.6 thực tế, gồm sao

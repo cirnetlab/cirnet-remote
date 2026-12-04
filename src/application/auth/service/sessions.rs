@@ -1,6 +1,5 @@
 use super::*;
-use crate::db::write::tx_query;
-use sqlx::types::Json;
+use crate::db::auth::{AuthWriteError, NewSession};
 use uuid::Uuid;
 
 impl AuthService {
@@ -31,32 +30,18 @@ impl AuthService {
         if self.config.allow_guest
             && let Some(cookie) = cookie.filter(|value| !value.is_empty())
         {
-            let expiry: Option<f64> = tx_query!(
-                tx,
-                query_scalar,
-                fetch_optional,
-                "SELECT expires_at FROM lab_sessions WHERE session_id = $1",
-                cookie
-            )
-            .map_err(unavailable)?;
-            if let Some(expiry) = expiry.filter(|expiry| *expiry > now) {
-                tx_execute!(
-                    tx,
-                    "INSERT INTO auth_principals(principal_id, kind, created_at)
-                    VALUES ($1, 'GUEST', $2) ON CONFLICT(principal_id) DO NOTHING",
-                    cookie,
-                    now
-                )
+            let expiry = AuthRepository::legacy_session_expiry(&mut tx, cookie)
+                .await
                 .map_err(unavailable)?;
-                if consume_legacy {
-                    let consumed = tx_execute!(
-                        tx,
-                        "DELETE FROM lab_sessions WHERE session_id = $1 AND expires_at > $2",
-                        cookie,
-                        now
-                    )
+            if let Some(expiry) = expiry.filter(|expiry| *expiry > now) {
+                AuthRepository::adopt_legacy_guest(&mut tx, cookie, now)
+                    .await
                     .map_err(unavailable)?;
-                    let (context, token, replaced) = if consumed == 1 {
+                if consume_legacy {
+                    let consumed = AuthRepository::consume_legacy_session(&mut tx, cookie, now)
+                        .await
+                        .map_err(unavailable)?;
+                    let (context, token, replaced) = if consumed {
                         let (context, token) = self
                             .new_session(&mut tx, Some(cookie), None, None, None)
                             .await?;
@@ -133,7 +118,9 @@ impl AuthService {
         )
         .await?;
         let mut read = self.begin().await?;
-        let user = users::by_username(&mut read, &key).await?;
+        let user = AuthRepository::user_by_username(&mut read, &key)
+            .await
+            .map_err(unavailable)?;
         read.commit().await.map_err(unavailable)?;
         let candidate = user
             .as_ref()
@@ -141,27 +128,26 @@ impl AuthService {
             .unwrap_or(&self.dummy_hash)
             .to_owned();
         let password = password.to_owned();
-        let allow_rehash = user.as_ref().is_some_and(|user| user.active);
+        let allow_rehash = user.as_ref().is_some_and(|user| user.user.active);
         let (valid, rehash) =
             password_job(move || password_matches(&password, &candidate, allow_rehash)).await?;
         let user = user
-            .filter(|user| valid && user.active)
+            .filter(|user| valid && user.user.active)
             .ok_or_else(|| ApiError::new("INVALID_CREDENTIALS", 401))?;
+        let principal = &user.user.principal_id;
 
         let mut tx = self.begin().await?;
         let context = self.locked_context(&mut tx, &context.session_id).await?;
-        let fresh = users::by_id(&mut tx, &user.principal_id).await?;
-        if !fresh.is_some_and(|row| row.active && row.auth_revision == user.auth_revision) {
+        let fresh = AuthRepository::user_by_id(&mut tx, principal)
+            .await
+            .map_err(unavailable)?;
+        if !fresh.is_some_and(|row| row.user.active && row.auth_revision == user.auth_revision) {
             return Err(ApiError::new("INVALID_CREDENTIALS", 401));
         }
         if let Some(hash) = rehash {
-            tx_execute!(
-                tx,
-                "UPDATE auth_users SET password_hash = $1 WHERE principal_id = $2",
-                hash,
-                &user.principal_id
-            )
-            .map_err(unavailable)?;
+            AuthRepository::update_password_hash(&mut tx, principal, &hash)
+                .await
+                .map_err(unavailable)?;
         }
         consume(&mut tx, &context).await?;
         let claimable = context.claimable_guest_id.as_deref().or_else(|| {
@@ -172,15 +158,9 @@ impl AuthService {
             }
         });
         let (next, cookie) = self
-            .new_session(&mut tx, Some(&user.principal_id), claimable, None, None)
+            .new_session(&mut tx, Some(principal), claimable, None, None)
             .await?;
-        audit(
-            &mut tx,
-            Some(&user.principal_id),
-            "LOGIN",
-            &user.principal_id,
-        )
-        .await?;
+        audit(&mut tx, Some(principal), "LOGIN", principal).await?;
         tx.commit().await.map_err(unavailable)?;
         Ok(SessionChange {
             context: next,
@@ -232,89 +212,33 @@ impl AuthService {
             })
             .ok_or_else(unavailable_claim)?;
         consume(&mut tx, &context).await?;
-        let revoked: Vec<String> = tx_query!(
-            tx,
-            query_scalar,
-            fetch_all,
-            "SELECT session_id FROM auth_sessions WHERE principal_id = $1 OR session_id = $2",
-            guest,
-            &context.session_id
-        )
-        .map_err(unavailable)?;
-
+        let revoked = AuthRepository::revoke_guest_sessions(&mut tx, guest, &context.session_id)
+            .await
+            .map_err(unavailable)?;
         // Match the lock order of admitted mutations: session authority first,
         // then experiment ownership/reservation. A failed claim rolls back the
         // revocations as well as every ownership change.
-        tx_execute!(
-            tx,
-            "UPDATE auth_sessions SET revoked = TRUE WHERE principal_id = $1",
-            guest
-        )
-        .map_err(unavailable)?;
-        tx_execute!(
-            tx,
-            "UPDATE lab_experiments SET owner_id = owner_id WHERE owner_id = $1",
-            guest
-        )
-        .map_err(unavailable)?;
-        let leases: bool = tx_query!(
-            tx,
-            query_scalar,
-            fetch_one,
-            "SELECT EXISTS(SELECT 1 FROM lab_leases AS l JOIN lab_experiments AS e
-                ON e.experiment_id = l.experiment_id WHERE e.owner_id = $1)",
-            guest
-        )
-        .map_err(unavailable)?;
-        if leases {
+        if AuthRepository::guest_experiments_have_leases(&mut tx, guest)
+            .await
+            .map_err(unavailable)?
+        {
             return Err(ApiError::new("GUEST_CLAIM_ACTIVE_LEASE", 409));
         }
-        let rows: Vec<Json<Value>> = tx_query!(
-            tx,
-            query_scalar,
-            fetch_all,
-            "SELECT payload FROM lab_experiments WHERE owner_id = $1",
-            guest
-        )
-        .map_err(unavailable)?;
-        if rows.iter().any(|row| {
-            !matches!(
-                row["state"].as_str(),
-                Some("CREATED" | "COMPLETE" | "FAULT")
-            )
-        }) {
+        let states = AuthRepository::guest_experiment_states(&mut tx, guest)
+            .await
+            .map_err(unavailable)?;
+        if states
+            .iter()
+            .any(|state| !matches!(state.as_deref(), Some("CREATED" | "COMPLETE" | "FAULT")))
+        {
             return Err(ApiError::new("GUEST_CLAIM_ACTIVE_LEASE", 409));
         }
-        let map_transfer = |error: sqlx::Error| {
-            if integrity(&error) {
-                ApiError::new("GUEST_CLAIM_CONFLICT", 409)
-            } else {
-                unavailable(error)
-            }
-        };
-        tx_execute!(
-            tx,
-            "UPDATE lab_operations SET owner_id = $1 WHERE owner_id = $2",
-            owner,
-            guest
-        )
-        .map_err(map_transfer)?;
-        tx_execute!(
-            tx,
-            "UPDATE lab_experiments SET owner_id = $1 WHERE owner_id = $2",
-            owner,
-            guest
-        )
-        .map_err(map_transfer)?;
-        // The composite foreign key updates document ownership. Saved revision
-        // authors and sealed capture/payload bytes are historical evidence.
-        tx_execute!(
-            tx,
-            "UPDATE projects SET owner_id = $1 WHERE owner_id = $2",
-            owner,
-            guest
-        )
-        .map_err(map_transfer)?;
+        AuthRepository::transfer_guest_ownership(&mut tx, guest, owner)
+            .await
+            .map_err(|error| match error {
+                AuthWriteError::IntegrityConflict => ApiError::new("GUEST_CLAIM_CONFLICT", 409),
+                AuthWriteError::Database => unavailable(error),
+            })?;
         audit(&mut tx, Some(owner), "GUEST_CLAIMED", guest).await?;
         let (next, cookie) = self
             .new_session(&mut tx, Some(owner), None, None, None)
@@ -337,30 +261,27 @@ impl AuthService {
     ) -> Result<(SessionContext, String)> {
         let token = random_token()?;
         let id = identity.unwrap_or_else(|| Uuid::new_v4().simple().to_string());
-        let revision: Option<i32> = tx_query!(
-            tx,
-            query_scalar,
-            fetch_optional,
-            "SELECT auth_revision FROM auth_users WHERE principal_id = $1",
-            principal
-        )
-        .map_err(unavailable)?;
+        let revision = AuthRepository::user_revision(tx, principal)
+            .await
+            .map_err(unavailable)?;
         let now = now()?;
         let deadline = now + self.config.session_ttl_seconds as f64;
         let expiry = max_expiry.map_or(deadline, |expiry| deadline.min(expiry));
-        tx_execute!(
+        let hashed_token = token_hash(&token);
+        let csrf_token = random_token()?;
+        AuthRepository::insert_session(
             tx,
-            "INSERT INTO auth_sessions(session_id, token_hash, principal_id, csrf_token,
-            expires_at, revoked, auth_revision, claimable_guest_id)
-            VALUES ($1, $2, $3, $4, $5, FALSE, $6, $7)",
-            &id,
-            token_hash(&token),
-            principal,
-            random_token()?,
-            expiry,
-            revision.unwrap_or(0),
-            claimable
+            NewSession {
+                id: &id,
+                token_hash: &hashed_token,
+                principal,
+                csrf_token: &csrf_token,
+                expires_at: expiry,
+                auth_revision: revision.unwrap_or(0),
+                claimable_guest: claimable,
+            },
         )
+        .await
         .map_err(unavailable)?;
         let context = self.live_context(tx, &id).await?;
         Ok((context, token))
@@ -369,14 +290,9 @@ impl AuthService {
     async fn guest(&self, tx: &mut WriteTx) -> Result<(SessionContext, String)> {
         let principal = if self.config.allow_guest {
             let id = Uuid::new_v4().simple().to_string();
-            tx_execute!(
-                tx,
-                "INSERT INTO auth_principals(principal_id, kind, created_at)
-                VALUES ($1, 'GUEST', $2)",
-                &id,
-                now()?
-            )
-            .map_err(unavailable)?;
+            AuthRepository::create_guest(tx, &id, now()?)
+                .await
+                .map_err(unavailable)?;
             Some(id)
         } else {
             None
@@ -387,15 +303,10 @@ impl AuthService {
 }
 
 async fn consume(tx: &mut WriteTx, context: &SessionContext) -> Result<()> {
-    let affected = tx_execute!(
-        tx,
-        "UPDATE auth_sessions SET revoked = TRUE
-        WHERE session_id = $1 AND revoked = FALSE AND expires_at > $2",
-        &context.session_id,
-        now()?
-    )
-    .map_err(unavailable)?;
-    if affected != 1 {
+    let consumed = AuthRepository::consume_session(tx, &context.session_id, now()?)
+        .await
+        .map_err(unavailable)?;
+    if !consumed {
         return Err(expired());
     }
     Ok(())

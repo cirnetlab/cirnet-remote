@@ -5,7 +5,10 @@ use serde_json::Value;
 use sqlx::types::Json;
 
 use super::REVISION;
-use super::write::{Tx, WriteDb, WriteTx, tx_execute, tx_query};
+use super::write::{Tx, tx_execute, tx_query};
+use cirnet_database::WriteTransaction as WriteTx;
+pub use cirnet_database::migration::MigrationReport;
+use cirnet_database::migration::{self, AlembicMigrations, MigrationFailure};
 
 mod schema;
 
@@ -19,10 +22,6 @@ const REVISIONS: [&str; 7] = [
     REVISION,
 ];
 const MIGRATION_LOCK: i64 = 0x4349_524e_4554;
-const VERSION_DDL: &str = "CREATE TABLE alembic_version (
-        version_num VARCHAR(32) NOT NULL,
-        CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)
-    )";
 
 #[derive(Debug, thiserror::Error)]
 pub enum MigrationError {
@@ -44,13 +43,6 @@ pub enum MigrationError {
     Db(#[from] super::DbError),
 }
 
-#[derive(Debug)]
-pub struct MigrationReport {
-    pub from: Option<&'static str>,
-    pub to: &'static str,
-    pub applied: usize,
-}
-
 impl From<sqlx::Error> for MigrationError {
     fn from(_: sqlx::Error) -> Self {
         Self::Database
@@ -64,87 +56,35 @@ pub async fn migrate(url: &str) -> Result<MigrationReport, MigrationError> {
         .duration_since(UNIX_EPOCH)
         .map_err(|_| MigrationError::Database)?
         .as_secs_f64();
-    let db = WriteDb::open_unverified(url, true).await?;
-    let mut tx = db.begin().await?;
-    match migrate_transaction(&mut tx, now).await {
-        Ok(report) => {
-            tx.commit().await?;
-            Ok(report)
-        }
-        Err(error) => {
-            tx.rollback().await?;
-            Err(error)
-        }
-    }
+    migration::migrate(url, &RemoteMigrations { now })
+        .await
+        .map_err(|error| match error {
+            MigrationFailure::UnknownRevision => MigrationError::UnknownRevision,
+            MigrationFailure::Busy => MigrationError::Busy,
+            MigrationFailure::Database => MigrationError::Database,
+            MigrationFailure::Db(error) => MigrationError::Db(error),
+            MigrationFailure::Step(error) => error,
+        })
 }
 
-async fn migrate_transaction(
-    tx: &mut WriteTx,
+struct RemoteMigrations {
     now: f64,
-) -> Result<MigrationReport, MigrationError> {
-    if let Tx::Postgres(connection) = &mut tx.inner {
-        let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
-            .bind(MIGRATION_LOCK)
-            .fetch_one(&mut **connection)
-            .await?;
-        if !acquired {
-            return Err(MigrationError::Busy);
-        }
+}
+
+impl AlembicMigrations for RemoteMigrations {
+    type Error = MigrationError;
+
+    fn revisions(&self) -> &'static [&'static str] {
+        &REVISIONS
     }
-    let mut version_table = table_exists(tx, "alembic_version").await?;
-    let versions: Vec<String> = if version_table {
-        tx_query!(
-            tx,
-            query_scalar,
-            fetch_all,
-            "SELECT version_num FROM alembic_version LIMIT 2"
-        )?
-    } else {
-        Vec::new()
-    };
-    let index = match versions.as_slice() {
-        [] => None,
-        [version] => Some(
-            REVISIONS
-                .iter()
-                .position(|known| *known == version)
-                .ok_or(MigrationError::UnknownRevision)?,
-        ),
-        _ => return Err(MigrationError::UnknownRevision),
-    };
-    let from = index.map(|index| REVISIONS[index]);
-    let start = index.map_or(0, |index| index + 1);
-    let mut previous = from;
-    for (index, &revision) in REVISIONS.iter().enumerate().skip(start) {
-        apply(tx, index, now).await?;
-        if !version_table {
-            tx_execute!(tx, VERSION_DDL)?;
-            version_table = true;
-        }
-        let rows = if let Some(old) = previous {
-            tx_execute!(
-                tx,
-                "UPDATE alembic_version SET version_num = $1 WHERE version_num = $2",
-                revision,
-                old,
-            )?
-        } else {
-            tx_execute!(
-                tx,
-                "INSERT INTO alembic_version (version_num) VALUES ($1)",
-                revision,
-            )?
-        };
-        if rows != 1 {
-            return Err(MigrationError::UnknownRevision);
-        }
-        previous = Some(revision);
+
+    fn lock_key(&self) -> i64 {
+        MIGRATION_LOCK
     }
-    Ok(MigrationReport {
-        from,
-        to: REVISION,
-        applied: REVISIONS.len() - start,
-    })
+
+    async fn apply(&self, tx: &mut WriteTx, index: usize) -> Result<(), MigrationError> {
+        apply(tx, index, self.now).await
+    }
 }
 
 async fn apply(tx: &mut WriteTx, index: usize, now: f64) -> Result<(), MigrationError> {
@@ -177,7 +117,7 @@ async fn apply(tx: &mut WriteTx, index: usize, now: f64) -> Result<(), Migration
 }
 
 async fn execute_ddl(tx: &mut WriteTx, statements: &[&str]) -> Result<(), MigrationError> {
-    let sequence_type = match &tx.inner {
+    let sequence_type = match tx.connection() {
         Tx::Postgres(_) => "SERIAL",
         Tx::Sqlite(_) => "INTEGER",
     };
@@ -192,51 +132,31 @@ async fn execute_ddl(tx: &mut WriteTx, statements: &[&str]) -> Result<(), Migrat
     Ok(())
 }
 
-async fn table_exists(tx: &mut WriteTx, name: &str) -> Result<bool, MigrationError> {
-    let exists =
-        match &mut tx.inner {
-            Tx::Postgres(connection) => {
-                sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT 1
-                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                 WHERE n.nspname = current_schema() AND c.relname = $1
-                   AND c.relkind IN ('r', 'p'))",
-                )
-                .bind(name)
-                .fetch_one(&mut **connection)
-                .await?
-            }
-            Tx::Sqlite(connection) => sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = $1)",
-            )
-            .bind(name)
-            .fetch_one(&mut **connection)
-            .await?,
-        };
-    Ok(exists)
-}
-
 async fn adopt_legacy(tx: &mut WriteTx) -> Result<(), MigrationError> {
     let mut missing = Vec::new();
     for table in schema::LEGACY {
-        if !table_exists(tx, table.name).await? {
+        if !tx
+            .table_exists(table.name)
+            .await
+            .map_err(|_| MigrationError::Database)?
+        {
             missing.push(table.statement);
             continue;
         }
-        let columns: Vec<String> = match &mut tx.inner {
+        let columns: Vec<String> = match tx.connection() {
             Tx::Postgres(connection) => {
                 sqlx::query_scalar(
                     "SELECT CAST(column_name AS TEXT) FROM information_schema.columns
                      WHERE table_schema = current_schema() AND table_name = $1",
                 )
                 .bind(table.name)
-                .fetch_all(&mut **connection)
+                .fetch_all(connection)
                 .await?
             }
             Tx::Sqlite(connection) => {
                 sqlx::query_scalar("SELECT name FROM pragma_table_info($1)")
                     .bind(table.name)
-                    .fetch_all(&mut **connection)
+                    .fetch_all(connection)
                     .await?
             }
         };
@@ -274,7 +194,7 @@ async fn seed_auth(tx: &mut WriteTx, now: f64) -> Result<(), MigrationError> {
 }
 
 async fn history_index(tx: &mut WriteTx) -> Result<bool, MigrationError> {
-    let index: Option<(Vec<String>, bool)> = match &mut tx.inner {
+    let index: Option<(Vec<String>, bool)> = match tx.connection() {
         Tx::Postgres(connection) => {
             sqlx::query_as(
                 "SELECT ARRAY(
@@ -287,7 +207,7 @@ async fn history_index(tx: &mut WriteTx) -> Result<bool, MigrationError> {
                  WHERE i.indrelid = to_regclass('lab_experiments')
                    AND c.relname = 'ix_lab_experiments_owner_sequence'",
             )
-            .fetch_optional(&mut **connection)
+            .fetch_optional(&mut *connection)
             .await?
         }
         Tx::Sqlite(connection) => {
@@ -295,7 +215,7 @@ async fn history_index(tx: &mut WriteTx) -> Result<bool, MigrationError> {
                 "SELECT partial FROM pragma_index_list('lab_experiments')
                  WHERE name = 'ix_lab_experiments_owner_sequence'",
             )
-            .fetch_optional(&mut **connection)
+            .fetch_optional(&mut *connection)
             .await?;
             match partial {
                 Some(partial) => {
@@ -303,7 +223,7 @@ async fn history_index(tx: &mut WriteTx) -> Result<bool, MigrationError> {
                         "SELECT COALESCE(name, '')
                          FROM pragma_index_info('ix_lab_experiments_owner_sequence') ORDER BY seqno",
                     )
-                    .fetch_all(&mut **connection)
+                    .fetch_all(connection)
                     .await?;
                     Some((names, partial))
                 }

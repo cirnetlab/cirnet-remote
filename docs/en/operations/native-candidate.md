@@ -2,18 +2,20 @@
 
 [Tiếng Việt](../../vi/operations/native-candidate.md)
 
-Remote owns the release selection. The next-generation sources use the
-`0.3.0-dev.N` version line. Protocol versions stay governed by Contracts.
+Remote owns the release selection. The product candidate uses the
+`0.3.0-dev.N` version line. The Database crate has its own version pinned in
+Remote's `Cargo.toml`. Contracts governs protocol versions.
 An assembled build is a development candidate. Record the verification scope
 and manifest SHA-256 when accepting a candidate. Release publication is a
 separate operation.
 
 ## Build from an exact source selection
 
-Place the six next-generation checkouts side by side and run PowerShell 7.4+
-in the x64 MSVC developer environment. Install the Rust toolchain specified in
-the repositories, Node.js 26.12.1, CMake and the Windows SDK. Choose an
-existing absolute output parent outside every checkout.
+Place `cirnet-remote`, `cirnet-contracts`, `cirnet-database`, `cirnet-simulator`,
+`cirnet-hardware`, `cirnet-interface` and `cirnet-embedded-hardware` side by
+side. Run PowerShell 7.4+ in the x64 MSVC developer environment. Install the
+Rust toolchain specified in the repositories, Node.js 26.12.1, CMake and the
+Windows SDK. Choose an existing absolute output parent outside every checkout.
 
 From the Remote checkout, use a new selection file:
 
@@ -34,7 +36,8 @@ production revision recorded in the qualified Foundation selection. The local
 commit must already exist. The tool inventories and stages that commit's tree
 without moving the active checkout. Use clean, selected downstream checkouts
 for qualification.
-Hardware and Remote compile against the staged Contracts checkout. The
+Hardware and Remote compile against the staged Contracts checkout. Remote
+also compiles against the staged Database checkout. The
 Interface SDK is generated against the newly built Remote's OpenAPI export.
 The Embedded Hardware source archive records the selected Contracts FPGA schema.
 Use `-Offline` when the locked Rust and npm dependencies are cached.
