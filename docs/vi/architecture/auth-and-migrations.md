@@ -87,17 +87,19 @@ cấp tường minh. `CIRNET_ENV` chỉ chấp nhận `development`, `test` ho�
 `production`. `CIRNET_ALLOW_GUEST` chỉ chấp nhận `true` hoặc `false`. Giá trị
 viết sai làm khởi động thất bại và không chuyển sang chế độ phát triển ẩn danh.
 
-Sau khi cài API, chạy migration và cấp quản trị viên từ terminal riêng.
+Sau khi cài API, chọn `CIRNET_DATABASE_URL` và chạy các lệnh native từ
+terminal riêng. Cấp `CIRNET_BOOTSTRAP_PASSWORD` cho tiến trình khởi tạo
+qua nguồn bí mật đã được phê duyệt.
 
 ```console
-python -m app.migrate
-python -m app.migrate --check
-python -m app.bootstrap_admin --username instructor-admin
+cirnet-remote --migrate
+cirnet-remote --check
+cirnet-remote --bootstrap-admin instructor-admin
 ```
 
-Lệnh cấp quản trị viên hỏi mật khẩu và ẩn ký tự nhập. Quy trình triển khai cũng
-có thể cấp bằng `CIRNET_BOOTSTRAP_PASSWORD`. Xóa biến đó sau khi cấp. Lệnh từ
-chối khi đã có quản trị viên. Chỉ Admin đã xác thực mới được tạo tài khoản hoặc
+Lệnh cấp quản trị viên yêu cầu `CIRNET_BOOTSTRAP_PASSWORD`. Xóa biến đó
+sau khi cấp. Lệnh từ chối khi đã có quản trị viên. Chỉ Admin đã xác thực mới
+được tạo tài khoản hoặc
 đổi vai trò và trạng thái hoạt động. Hệ thống bảo vệ Admin còn hoạt động cuối
 cùng khỏi bị vô hiệu hóa hoặc hạ vai trò. Các thay đổi này được ghi kiểm toán và
 thu hồi mọi phiên bị ảnh hưởng. Hạn mức đăng nhập lưu trong cơ sở dữ liệu. Kiểm
@@ -119,6 +121,11 @@ lưu tường minh. Cả hai chính sách đều ẩn đáp án tham chiếu tro
 của sinh viên.
 
 ## Migration và quyền sở hữu cũ
+
+Sử dụng một chuỗi migration có thẩm quyền cho mỗi cơ sở dữ liệu hoặc schema
+được profile triển khai chọn. Remote dùng mốc cố định `alembic_version`.
+Các miền độc lập cần schema PostgreSQL hoặc tệp SQLite riêng. Khi khởi
+động, dịch vụ kiểm tra revision mong đợi. Migration vẫn chạy tường minh.
 
 Chuỗi Alembic hiện tại là `0001_legacy` → `0002_auth` → `0003_projects` →
 `0004_assignments` → `0005_captures` → `0006_experiment_runtime` →
@@ -158,7 +165,7 @@ sở hữu `legacy-system` và cần gán chủ, công bố tường minh. Tài 
 ## Sao lưu, quay lui và kiểm chứng
 
 Tạm dừng ghi trước cutover và xác nhận công việc Lab đang chạy đã ổn định dưới
-thẩm quyền điều phối hiện có. Dùng [hướng dẫn vận hành CIRNET Database](https://github.com/cirnetlab/cirnet-database#operating-commands)
+thẩm quyền điều phối hiện có. Dùng [hướng dẫn sao lưu và phục hồi của CIRNET Database](https://github.com/cirnetlab/cirnet-database/blob/master/docs/vi/operations/backup-and-restore.md)
 đã chọn để tạo snapshot SQLite nhất quán hoặc bản dump PostgreSQL. Ghi lại
 revision schema, đường dẫn tương đối, kích thước và SHA-256 của từng tệp NCAP
 đi kèm khi các tiến trình ghi đã dừng. Diễn tập lệnh native Remote `--migrate`

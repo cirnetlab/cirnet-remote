@@ -654,7 +654,7 @@ async fn stale_worker_cannot_overwrite_successor_quarantine() {
     capture_after_authority_loss(Some(RecoveryResult::Quarantined)).await;
 }
 
-async fn capture_after_authority_loss(recovery: Option<RecoveryResult>) {
+async fn owned_authority_fixture() -> (String, String, sqlx::PgConnection) {
     use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
     let proof = PathBuf::from(std::env::var_os("CIRNET_REMOTE_AUTHORITY_CAPTURE_FIXTURE").unwrap());
     let owned = PathBuf::from(std::env::var_os("CIRNET_ARTIFACTS_SESSION").unwrap())
@@ -670,21 +670,206 @@ async fn capture_after_authority_loss(recovery: Option<RecoveryResult>) {
     let options: PgConnectOptions = postgres_url.parse().unwrap();
     assert_eq!(options.get_host(), "127.0.0.1");
     let mut observer = PgConnection::connect_with(&options).await.unwrap();
-    let (current, data): (String, String) =
-        sqlx::query_as("SELECT current_database(), current_setting('data_directory')")
+    let (current, data, cluster): (String, String, String) = sqlx::query_as(
+        "SELECT current_database(), current_setting('data_directory'), current_setting('cluster_name')",
+    )
             .fetch_one(&mut observer)
             .await
             .unwrap();
-    let data = PathBuf::from(data).canonicalize().unwrap();
-    assert!(data.starts_with(&owned));
-    assert_eq!(
-        data,
-        PathBuf::from(field(&proof, "data_directory").unwrap())
-            .canonicalize()
-            .unwrap()
-    );
+    if let Some(expected) = proof["isolated_cluster"].as_str() {
+        // In a container the server's data directory is not a host path.
+        // Verify the disposable server's independently supplied startup marker.
+        let marker = expected.strip_prefix("cirnet_r4_").unwrap();
+        assert_eq!(marker.len(), 32);
+        assert!(marker.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(cluster, expected);
+        assert_eq!(data, field(&proof, "data_directory").unwrap());
+    } else {
+        let data = PathBuf::from(data).canonicalize().unwrap();
+        assert!(data.starts_with(&owned));
+        assert_eq!(
+            data,
+            PathBuf::from(field(&proof, "data_directory").unwrap())
+                .canonicalize()
+                .unwrap()
+        );
+    }
     assert_eq!(current, database);
-    let lane = Lane::start_with_database(Some((url, token))).await;
+    (url.to_owned(), token.to_owned(), observer)
+}
+
+#[tokio::test]
+#[ignore = "requires selected candidate Hardware and an isolated PostgreSQL authority-capture fixture"]
+async fn accepted_stop_reaches_hardware_during_database_outage() {
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::task::JoinSet;
+
+    let (url, token, mut observer) = owned_authority_fixture().await;
+    let mut proxied = url::Url::parse(&url).unwrap();
+    let database = (std::net::Ipv4Addr::LOCALHOST, proxied.port().unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    proxied.set_port(Some(address.port())).unwrap();
+    let proxy = tokio::spawn(async move {
+        let mut connections = JoinSet::new();
+        loop {
+            tokio::select! {
+                incoming = listener.accept() => {
+                    let (mut client, _) = incoming.unwrap();
+                    connections.spawn(async move {
+                        if let Ok(mut server) = TcpStream::connect(database).await {
+                            let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                        }
+                    });
+                }
+                _ = connections.join_next(), if !connections.is_empty() => {}
+            }
+        }
+    });
+    let lane = Lane::start_with_database(Some((proxied.as_str(), &token))).await;
+    let manager = &lane.manager;
+    manager.initialize().await.unwrap();
+    manager
+        .0
+        .test_capture_gate
+        .set((Notify::new(), Notify::new()))
+        .unwrap();
+    let (sealed, release) = manager.0.test_capture_gate.get().unwrap();
+    let payload = virtual_request(manager, &lane.context, true).await;
+    let created = manager
+        .create(&lane.context, &payload, None, None, ExperimentMode::Virtual)
+        .await
+        .unwrap();
+    let id = created["experiment_id"].as_str().unwrap();
+    manager
+        .run(&lane.context, id, None, None, None)
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(8), sealed.notified())
+        .await
+        .unwrap();
+    let reservation = manager.0.state.lock().await.active.get(id).unwrap().clone();
+    let command = reservation.command.lock().await;
+    let stop = {
+        let manager = manager.clone();
+        let context = lane.context.clone();
+        let id = id.to_owned();
+        tokio::spawn(async move { manager.stop(&context, &id, Some("outage-stop"), None).await })
+    };
+    timeout(Duration::from_secs(8), async {
+        while !reservation.cancelled() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // The Stop has passed the session fence and committed STOPPING. Cut only
+    // Remote's connections and keep the independent observer available.
+    drop(manager.0.state.lock().await);
+    let state: String =
+        sqlx::query_scalar("SELECT payload->>'state' FROM lab_experiments WHERE experiment_id=$1")
+            .bind(id)
+            .fetch_one(&mut observer)
+            .await
+            .unwrap();
+    assert_eq!(state, "STOPPING");
+    let requests: Vec<String> = sqlx::query_scalar(
+        "SELECT payload->>'status' FROM lab_operations WHERE kind='stop' AND scope=$1 AND operation_key='outage-stop'",
+    )
+    .bind(id)
+    .fetch_all(&mut observer)
+    .await
+    .unwrap();
+    assert_eq!(requests, ["REQUESTED"]);
+    let disconnected = tokio::time::Instant::now();
+    proxy.abort();
+    assert!(proxy.await.unwrap_err().is_cancelled());
+    assert!(TcpStream::connect(address).await.is_err());
+    // Prove loss without dispatching a monitor sweep. The explicit Stop task
+    // must be the one that observes the native Hardware acknowledgement.
+    assert!(manager.0.authority.check().await.is_err());
+    assert!(manager.0.authority.is_lost());
+    drop(command);
+    timeout(Duration::from_secs(8), async {
+        while !reservation.stop_acknowledged.load(Ordering::Acquire) {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    println!(
+        "database outage to Hardware Stop ACK: {:?}",
+        disconnected.elapsed()
+    );
+    // Only the worker can settle the durable lease. A successful emergency
+    // ACK while the worker is suspended cannot delete the lease or capture.
+    let leases: i64 = sqlx::query_scalar("SELECT count(*) FROM lab_leases WHERE experiment_id=$1")
+        .bind(id)
+        .fetch_one(&mut observer)
+        .await
+        .unwrap();
+    assert_eq!(leases, 1);
+    let captures: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM lab_captures WHERE experiment_id=$1")
+            .bind(id)
+            .fetch_one(&mut observer)
+            .await
+            .unwrap();
+    assert_eq!(captures, 0);
+    release.notify_one();
+    let error = timeout(Duration::from_secs(40), stop)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        error.status >= 500,
+        "unexpected Stop result: {}",
+        error.code
+    );
+
+    let write = WriteDb::open_existing(&url).await.unwrap();
+    let registry = manager.0.registry.clone();
+    let mut config = (*manager.0.config).clone();
+    config.database_url = url.clone();
+    let restarted = ExperimentManager::new(
+        ExperimentRepository::new(write.clone(), registry.clone()),
+        manager.0.hardware.clone(),
+        Arc::new(config.clone()),
+        registry.clone(),
+        EventHub::new(EventLimits::default()).unwrap(),
+        AssignmentService::new(write.clone(), config.clone(), registry.clone()),
+        ProjectService::new(write, config, registry),
+        SchedulerAuthority::acquire(&url).await.unwrap(),
+    )
+    .unwrap();
+    restarted.initialize().await.unwrap();
+    let owner = owner(&lane.context).unwrap();
+    let record = restarted.get(owner, id).await.unwrap();
+    assert_eq!(record["error_code"], "RESTART_RECOVERY");
+    assert!(restarted.0.repo.lease(id).await.unwrap().is_none());
+    assert!(record["capture"].is_null());
+    assert_eq!(
+        restarted
+            .stop(&lane.context, id, Some("outage-stop"), None)
+            .await
+            .unwrap(),
+        record
+    );
+    let operation = restarted
+        .operation(owner, "stop", Some(id), "outage-stop")
+        .await
+        .unwrap();
+    assert_eq!(operation["status"], "APPLIED");
+    restarted.shutdown().await.unwrap();
+    lane.close_hardware().await;
+}
+
+async fn capture_after_authority_loss(recovery: Option<RecoveryResult>) {
+    use sqlx::Connection;
+    let (url, token, mut observer) = owned_authority_fixture().await;
+    let lane = Lane::start_with_database(Some((&url, &token))).await;
     let manager = &lane.manager;
     manager.initialize().await.unwrap();
     manager
@@ -743,7 +928,7 @@ async fn capture_after_authority_loss(recovery: Option<RecoveryResult>) {
     let former = manager.record(id, Some(owner)).await.unwrap().payload;
     let previous_generation = former["_reservation_generation"].as_str().unwrap();
     let (successor, restored) = if let Some(recovery) = recovery {
-        let write = WriteDb::open_existing(url).await.unwrap();
+        let write = WriteDb::open_existing(&url).await.unwrap();
         let registry = manager.0.registry.clone();
         let config = manager.0.config.clone();
         let blocked = match recovery {
@@ -766,7 +951,7 @@ async fn capture_after_authority_loss(recovery: Option<RecoveryResult>) {
             EventHub::new(EventLimits::default()).unwrap(),
             AssignmentService::new(write.clone(), (*config).clone(), registry.clone()),
             ProjectService::new(write, (*config).clone(), registry),
-            SchedulerAuthority::acquire(url).await.unwrap(),
+            SchedulerAuthority::acquire(&url).await.unwrap(),
         )
         .unwrap();
         successor.initialize().await.unwrap();

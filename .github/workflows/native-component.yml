@@ -26,7 +26,7 @@ jobs:
         shell: pwsh
         working-directory: cirnet-remote
     env:
-      CONTRACTS_REVISION: ${{ inputs.contracts_revision || '0b535d82cbe28e2c2403c00bc288d0900eb00eb7' }}
+      CONTRACTS_REVISION: ${{ inputs.contracts_revision || 'ad9a898dc321cab9793a3b19352f37bf6d7c0515' }}
     steps:
       - uses: actions/checkout@v5
         with:

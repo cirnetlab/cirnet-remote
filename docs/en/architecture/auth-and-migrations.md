@@ -81,18 +81,19 @@ is unsuitable for an Internet deployment. No default administrator exists.
 `CIRNET_ALLOW_GUEST` accepts exactly `true` or `false`. Misspelled values fail
 startup rather than falling back to anonymous development behavior.
 
-After installing the API, migrate and bootstrap from a private terminal:
+After installing the API, select `CIRNET_DATABASE_URL` and run the native
+commands from a private terminal. Provide `CIRNET_BOOTSTRAP_PASSWORD` to the
+bootstrap process through the approved secret source.
 
 ```console
-python -m app.migrate
-python -m app.migrate --check
-python -m app.bootstrap_admin --username instructor-admin
+cirnet-remote --migrate
+cirnet-remote --check
+cirnet-remote --bootstrap-admin instructor-admin
 ```
 
-The bootstrap command prompts without echo, or reads
-`CIRNET_BOOTSTRAP_PASSWORD` for deployment provisioning. Remove that variable
-after provisioning. It refuses when an administrator already exists. Only an
-authenticated Admin may create accounts or change roles and active status; the
+The bootstrap command requires `CIRNET_BOOTSTRAP_PASSWORD`. Remove the
+variable after provisioning. Bootstrap refuses when an administrator already
+exists. Only an authenticated Admin may create accounts or change roles and active status; the
 last active administrator cannot be disabled or demoted. These changes are
 audited and revoke every affected session. Login admission limits are persisted
 in the database; application mutation admission separately permits safety Stop.
@@ -112,6 +113,11 @@ read. Other readers need an explicit stored `detailed` policy. Both policies
 preserve the student assignment view's reference-answer redaction.
 
 ## Migration and legacy ownership
+
+Use one authoritative migration chain for each database or schema selected
+by a deployment profile. Remote uses the fixed `alembic_version` marker.
+Independent domains need separate PostgreSQL schemas or SQLite files.
+Service startup checks the expected revision and keeps migration explicit.
 
 The legacy Alembic chain is `0001_legacy` → `0002_auth` → `0003_projects` →
 `0004_assignments` → `0005_captures` → `0006_experiment_runtime` →
@@ -150,7 +156,7 @@ data into the first login.
 ## Backup, rollback and verification
 
 Pause writes before cutover and confirm active Lab work has settled under the
-existing scheduler authority. Use the selected [CIRNET Database operations guide](https://github.com/cirnetlab/cirnet-database#operating-commands)
+existing scheduler authority. Use the selected [CIRNET Database backup and restore guide](https://github.com/cirnetlab/cirnet-database/blob/master/docs/en/operations/backup-and-restore.md)
 for a consistent SQLite snapshot or PostgreSQL dump. Record the schema revision
 and the relative path, size and SHA-256 of every paired NCAP payload while
 writers are stopped. Rehearse the native Remote `--migrate` and `--check` commands

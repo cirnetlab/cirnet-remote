@@ -35,10 +35,12 @@ POSTGRES_FIXTURES = {
     "STOP_CLAIM_POSTGRES": "stop_claim",
     "AUTHORITY_FIXTURE_POSTGRES": "scheduler",
 }
+POSTGRES_MIGRATION_HISTORY = "CIRNET_REMOTE_DB_MIGRATION_POSTGRES_HISTORY"
 AUTHORITY_CHECKS = (
     "authority_loss_after_seal_never_publishes_capture",
     "stale_worker_cannot_overwrite_successor_release",
     "stale_worker_cannot_overwrite_successor_quarantine",
+    "accepted_stop_reaches_hardware_during_database_outage",
 )
 NATIVE_CHECKS = (
     "candidate_routes_preview_and_absent_physical_hardware",
@@ -133,6 +135,12 @@ def prepare_fixtures(lane, env, python):
         for key, label in POSTGRES_FIXTURES.items():
             restore_postgres(python, env, env[f"CIRNET_REMOTE_{key}"], restored / f"{label}.sql",
                              captured_at, sessions=label in {"auth", "assignment", "project", "stop_claim"})
+        for case, url in json.loads(env[POSTGRES_MIGRATION_HISTORY]).items():
+            subprocess.run(
+                [python, "-I", "-B", HERE / "database_fixtures.py", "migration-history",
+                 restored / "read.sql", lane / "sqlite-migrations", case],
+                env=env, input=url, check=True, encoding="utf-8",
+            )
         for name in ("assignments/postgres-actors.json", "stop/postgres-sessions.json"):
             shutil.copyfile(restored / name, lane / name)
         projects["postgres"] = json.loads((restored / "sessions/postgres-projects.json").read_bytes())
@@ -242,12 +250,13 @@ def check_tests(lane, env, offline, release):
         result = subprocess.run(test, cwd=ROOT, env=test_env, text=True, encoding="utf-8",
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = result.stdout
-        for key in POSTGRES_FIXTURES:
-            value = env.get(f"CIRNET_REMOTE_{key}")
-            if value:
-                output = output.replace(value, "[fixture URL]").replace(
-                    value.replace("postgresql+psycopg", "postgresql", 1), "[fixture URL]"
-                )
+        postgres_urls = [env[f"CIRNET_REMOTE_{key}"] for key in POSTGRES_FIXTURES
+                         if f"CIRNET_REMOTE_{key}" in env]
+        postgres_urls.extend(json.loads(env.get(POSTGRES_MIGRATION_HISTORY, "{}")).values())
+        for value in postgres_urls:
+            output = output.replace(value, "[fixture URL]").replace(
+                value.replace("postgresql+psycopg", "postgresql", 1), "[fixture URL]"
+            )
         (lane / (label.replace(":", "-") + ".log")).write_text(output, encoding="utf-8")
         passed = result.returncode == 0 and re.search(r"test result: ok\. [1-9]\d* passed;", result.stdout)
         print(f"{'PASS' if passed else 'FAIL'} {label}", flush=True)
@@ -309,6 +318,9 @@ def main():
         dsn = args.postgres_dsn_file.read_text(encoding="utf-8-sig").strip()
         names = [f"cirnet_stage4_db_{suffix}_{uuid.uuid4().hex[:8]}"
                  for suffix in POSTGRES_FIXTURES.values()]
+        names.extend(f"cirnet_stage4_db_migration_history_{uuid.uuid4().hex[:8]}"
+                     for _ in database_fixtures.POSTGRES_MIGRATION_CASES)
+        history_end = len(names)
 
         if args.candidate_manifest:
             names.extend("cirnet_stage4_cutover_native_" + uuid.uuid4().hex[:12] for _ in AUTHORITY_CHECKS)
@@ -322,6 +334,9 @@ def main():
         urls = json.loads(postgres("create"))
         env.update((f"CIRNET_REMOTE_{key}", url)
                    for key, url in zip(POSTGRES_FIXTURES, urls[:len(POSTGRES_FIXTURES)], strict=True))
+        env[POSTGRES_MIGRATION_HISTORY] = json.dumps(dict(zip(
+            database_fixtures.POSTGRES_MIGRATION_CASES, urls[len(POSTGRES_FIXTURES):history_end], strict=True,
+        )))
     else:
         print("NOT_RUN PostgreSQL fixtures (supply --postgres-dsn-file)", flush=True)
     try:
@@ -330,11 +345,13 @@ def main():
             data = Path(postgres("data-directory").strip())
             if data.is_absolute() and data.is_dir() and data.resolve(strict=True).is_relative_to(session):
                 data = data.resolve(strict=True)
-                for name, url in zip(AUTHORITY_CHECKS, urls[len(POSTGRES_FIXTURES):], strict=True):
+                for name, url in zip(AUTHORITY_CHECKS, urls[history_end:], strict=True):
                     proof = lane / (name + ".json")
                     restored = lane / "postgres-fixtures"
-                    restore_postgres(python, env, url, restored / f"{name}.sql", captured_at, sessions=True)
-                    actor = json.loads((restored / "authority" / f"{name}.json").read_bytes())
+                    seed = ("authority_loss_after_seal_never_publishes_capture"
+                            if name == "accepted_stop_reaches_hardware_during_database_outage" else name)
+                    restore_postgres(python, env, url, restored / f"{seed}.sql", captured_at, sessions=True)
+                    actor = json.loads((restored / "authority" / f"{seed}.json").read_bytes())
                     proof.write_text(json.dumps({"url": url, "database": url.rsplit("/", 1)[1],
                                                  "data_directory": str(data), **actor}), encoding="utf-8")
                     env[name] = str(proof)

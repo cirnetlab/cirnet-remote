@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use cirnet_remote_native::db::WriteDb;
 use cirnet_remote_native::db::migrations::{MigrationError, migrate};
+use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
@@ -21,6 +23,84 @@ const REVISIONS: [&str; 7] = [
     "0006_experiment_runtime",
     HEAD,
 ];
+const POSTGRES_HISTORY: &str = "CIRNET_REMOTE_DB_MIGRATION_POSTGRES_HISTORY";
+
+fn postgres_history() -> BTreeMap<String, String> {
+    serde_json::from_str(&std::env::var(POSTGRES_HISTORY).expect("select isolated fixture URLs"))
+        .expect("expected a migration fixture map")
+}
+
+async fn open_history(url: &str) -> PgPool {
+    let input = url::Url::parse(url).expect("invalid fixture URL");
+    assert_eq!(input.scheme(), "postgresql+psycopg");
+    assert_eq!(input.host_str(), Some("127.0.0.1"));
+    let suffix = input
+        .path()
+        .strip_prefix("/cirnet_stage4_db_migration_history_")
+        .expect("expected a disposable migration database");
+    assert_eq!(suffix.len(), 8);
+    assert!(suffix.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert!(input.port().is_some() && input.query().is_none() && input.fragment().is_none());
+    PgPoolOptions::new()
+        .connect(&url.replacen("postgresql+psycopg://", "postgresql://", 1))
+        .await
+        .unwrap()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PostgresSnapshot {
+    rows: BTreeMap<String, Vec<String>>,
+    indexes: BTreeMap<String, String>,
+    foreign_keys: BTreeMap<(String, String), String>,
+}
+
+impl PostgresSnapshot {
+    async fn capture(pool: &PgPool) -> Self {
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        let mut rows = BTreeMap::new();
+        for table in tables {
+            let identifier = table.replace('"', "\"\"");
+            let statement = format!(
+                "SELECT row_to_json(t)::text FROM public.\"{identifier}\" AS t
+                 ORDER BY row_to_json(t)::text COLLATE \"C\""
+            );
+            let data = sqlx::query_scalar(&statement)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+            rows.insert(table, data);
+        }
+        let indexes = sqlx::query_as(
+            "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .collect();
+        let foreign_keys: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT rel.relname::text, c.conname::text, pg_get_constraintdef(c.oid)
+             FROM pg_constraint AS c JOIN pg_class AS rel ON rel.oid = c.conrelid
+             WHERE c.contype = 'f' AND rel.relnamespace = 'public'::regnamespace",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        Self {
+            rows,
+            indexes,
+            foreign_keys: foreign_keys
+                .into_iter()
+                .map(|(table, name, definition)| ((table, name), definition))
+                .collect(),
+        }
+    }
+}
 
 fn sqlite_fixture_dir() -> PathBuf {
     std::env::var_os("CIRNET_REMOTE_DB_MIGRATION_SQLITE_DIR")
@@ -199,4 +279,115 @@ async fn postgres_migrates_preversioned_rows_and_rolls_back_duplicate_capture() 
     let payload: String = sqlx::query_scalar("SELECT CAST(payload AS TEXT) FROM lab_experiments WHERE experiment_id = 'migration-sealed'")
         .fetch_one(&pool).await.unwrap();
     assert_eq!(payload, RAW_SEALED);
+}
+
+#[tokio::test]
+#[ignore = "requires digest-checked PostgreSQL revision fixtures from tests/reference/verify.py"]
+async fn postgres_preserves_every_historical_revision() {
+    let history = postgres_history();
+    let reference_pool = open_history(&history["r0007"]).await;
+    let reference = PostgresSnapshot::capture(&reference_pool).await;
+    reference_pool.close().await;
+    assert_eq!(reference.rows.len(), 20);
+    assert_eq!(reference.foreign_keys.len(), 20);
+    for (index, revision) in REVISIONS.into_iter().enumerate() {
+        let url = &history[&format!("r{:04}", index + 1)];
+        let pool = open_history(url).await;
+        let before = PostgresSnapshot::capture(&pool).await;
+        assert_eq!(
+            before.rows["alembic_version"],
+            [format!(r#"{{"version_num":"{revision}"}}"#)]
+        );
+        if revision != HEAD {
+            assert!(matches!(
+                WriteDb::open_existing(url).await,
+                Err(cirnet_remote_native::db::DbError::RevisionMismatch)
+            ));
+            assert_eq!(PostgresSnapshot::capture(&pool).await, before);
+        }
+        let report = migrate(url).await.unwrap();
+        assert_eq!(
+            (report.from, report.to, report.applied),
+            (Some(revision), HEAD, 6 - index)
+        );
+        check_migrated!(&pool, index >= 1);
+        let after = PostgresSnapshot::capture(&pool).await;
+        assert!(after.rows.keys().eq(reference.rows.keys()), "{revision}");
+        assert_eq!(after.rows["alembic_version"].len(), 1, "{revision}");
+        assert_eq!(after.foreign_keys, reference.foreign_keys, "{revision}");
+        assert!(
+            after
+                .indexes
+                .iter()
+                .filter(|(name, _)| name.starts_with("ix_"))
+                .eq(reference
+                    .indexes
+                    .iter()
+                    .filter(|(name, _)| name.starts_with("ix_"))),
+            "{revision}"
+        );
+        for (table, rows) in before
+            .rows
+            .iter()
+            .filter(|(table, _)| *table != "alembic_version")
+        {
+            assert_eq!(&after.rows[table], rows, "{revision}: {table}");
+        }
+        for (index_name, definition) in &before.indexes {
+            assert_eq!(
+                &after.indexes[index_name], definition,
+                "{revision}: {index_name}"
+            );
+        }
+        for (key, definition) in &before.foreign_keys {
+            assert_eq!(&after.foreign_keys[key], definition, "{revision}: {key:?}");
+        }
+        let db = WriteDb::open_existing(url).await.unwrap();
+        drop(db);
+        let db = cirnet_remote_native::db::Db::open_readonly(url)
+            .await
+            .unwrap();
+        drop(db);
+        let repeat = migrate(url).await.unwrap();
+        assert_eq!(
+            (repeat.from, repeat.to, repeat.applied),
+            (Some(HEAD), HEAD, 0)
+        );
+        assert_eq!(PostgresSnapshot::capture(&pool).await, after);
+        pool.close().await;
+        println!("preserved migration path {revision} -> {HEAD}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires isolated PostgreSQL negative fixtures from tests/reference/verify.py"]
+async fn postgres_refuses_incompatible_migrations_without_leaving_changes() {
+    let history = postgres_history();
+    for case in [
+        "unknown",
+        "branched",
+        "bad-legacy",
+        "bad-index",
+        "bad-payload",
+    ] {
+        let url = &history[case];
+        let pool = open_history(url).await;
+        let before = PostgresSnapshot::capture(&pool).await;
+        let error = migrate(url)
+            .await
+            .expect_err("expected a rejected migration");
+        assert!(
+            matches!(
+                (case, &error),
+                ("unknown" | "branched", MigrationError::UnknownRevision)
+                    | ("bad-legacy", MigrationError::IncompatibleLegacySchema)
+                    | ("bad-index", MigrationError::IncompatibleHistoryIndex)
+                    | ("bad-payload", MigrationError::InvalidPayload)
+            ),
+            "{case}: {error:?}"
+        );
+        assert_eq!(PostgresSnapshot::capture(&pool).await, before, "{case}");
+        pool.close().await;
+        println!("unchanged after rejected migration: {case}");
+    }
 }
