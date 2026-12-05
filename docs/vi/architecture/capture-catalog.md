@@ -8,6 +8,8 @@ Quyền sở hữu capture lấy bằng phép nối với `lab_experiments.owner
 
 Migration nhận metadata đã niêm phong có tham chiếu payload, số byte dương và định danh SHA-256, hoặc bản ghi metadata không khả dụng có kích thước bằng 0. Migration bỏ qua mảng mẫu nằm trực tiếp trong JSON và bản ghi lịch sử chưa niêm phong. JSON gốc, dữ liệu cũ nằm trực tiếp trong JSON, tệp payload, lease và trạng thái cách ly vẫn được giữ. Định danh capture lịch sử trùng nhau làm migration thất bại. Capture lịch sử chưa niêm phong nằm nguyên trong bản ghi cũ và cần chính sách khôi phục rõ ràng trước khi đi qua API payload đã niêm phong.
 
+Remote dùng codec Contracts để kiểm chứng từng sự kiện trong NCAP1, số mẫu, thời lượng, kênh quan sát và SHA-256 khi nhận hoặc truy xuất capture. Bước đọc metadata chỉ lưu bảng kênh.
+
 ## Nâng cấp và quay lui
 
 Dừng tiến trình ghi và giữ cặp bản sao lưu cơ sở dữ liệu và payload tương ứng trước khi nâng cấp. Diễn tập SQLite bằng API sao lưu và `PRAGMA integrity_check`. Diễn tập PostgreSQL bằng `pg_dump` thật và khôi phục vào schema hoặc cơ sở dữ liệu riêng thuộc phiên kiểm thử. Trước khi chuyển đổi, kiểm tra số bản ghi catalog cùng JSON và trạng thái lease đã giữ. Khi quay lui, khôi phục cơ sở dữ liệu và bản sao payload tương ứng đã xác minh. Migration từ chối hạ phiên bản theo cách phá hủy dữ liệu. Kiểm thử tự động chạy trên cả hai hệ cơ sở dữ liệu thật, gồm sao lưu, khôi phục PostgreSQL và quan hệ khóa giữa các giao dịch.

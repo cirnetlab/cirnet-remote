@@ -4,6 +4,8 @@
 
 Revision `0005_captures` follows `0004_assignments`. Its frozen definitions live in `app/migrations/schema_v0005.py`. The revision imports no mutable head table metadata. It adds `lab_captures`, indexed for available payload age and pending cleanup, with a foreign key to the owning experiment. Each row retains capture identity, metadata JSON, creation time, availability and cleanup status. Samples remain in external NCAP payloads. Multiple immutable capture generations may reference one experiment.
 
+Remote validates every NCAP1 event, counts, duration, observed channels and SHA-256 on ingestion or retrieval. Metadata inspection uses the canonical Contracts decoder and retains only the channel table.
+
 Capture ownership comes from a join to `lab_experiments.owner_id`. It has no second owner field to become stale during a confirmed guest claim. Instructor and Admin roles do not grant another principal's private capture access.
 
 The migration adopts existing sealed metadata that has a payload reference, positive byte count and SHA-256 identity, or an unavailable zero-byte metadata record. It skips inline sample arrays and unsealed historical records. It leaves original experiment JSON, inline legacy data, payload files, leases and quarantine intact. Duplicate historical capture IDs fail the migration instead of guessing ownership. Unsealed historical captures remain in their original records and require an explicit recovery policy before they can enter the sealed payload API.

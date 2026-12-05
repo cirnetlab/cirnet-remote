@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- Validate incoming and persisted NCAP1 captures through typed Contracts metadata inspection.
+
 - Use independently versioned CIRNET Database pools, transaction mechanics,
   locks and migration coordination. Remote keeps its existing schema, seven
   migrations and scheduler ownership. Auth, Projects and Assignments use

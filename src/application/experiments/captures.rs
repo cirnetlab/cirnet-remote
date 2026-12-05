@@ -1,9 +1,9 @@
 use crate::error::ApiError;
-use cirnet_contracts_native::{capture::decode_digital, validation::Registry};
+use cirnet_contracts_native::{capture::inspect_digital, validation::Registry};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -91,13 +91,11 @@ impl CaptureStore {
             return Err(ApiError::new("CAPTURE_PAYLOAD_LIMIT", 422));
         }
         let signals = if available {
-            let observed = decode_digital(payload).map_err(|_| invalid())?;
-            let (observed_count, signals) = signals(&observed).ok_or_else(invalid)?;
-            if observed["duration_ns"].as_u64() != Some(duration) || observed_count as u64 != count
-            {
+            let observed = inspect_digital(payload).map_err(|_| invalid())?;
+            if observed.duration_ns != duration || observed.sample_count as u64 != count {
                 return Err(invalid());
             }
-            signals.into_iter().map(str::to_owned).collect::<Vec<_>>()
+            observed.signals
         } else {
             if !payload.is_empty() || count != 0 {
                 return Err(invalid());
@@ -156,14 +154,13 @@ impl CaptureStore {
         {
             return Err(corrupt());
         }
-        let observed = decode_digital(&bytes).map_err(|_| corrupt())?;
-        let (count, signals) = signals(&observed).ok_or_else(corrupt)?;
-        if metadata["sample_count"].as_u64() != Some(count as u64)
-            || metadata["duration_ns"].as_u64() != observed["duration_ns"].as_u64()
-            || metadata["channel_count"].as_u64() != Some(signals.len() as u64)
+        let observed = inspect_digital(&bytes).map_err(|_| corrupt())?;
+        if metadata["sample_count"].as_u64() != Some(observed.sample_count as u64)
+            || metadata["duration_ns"].as_u64() != Some(observed.duration_ns)
+            || metadata["channel_count"].as_u64() != Some(observed.signals.len() as u64)
             || metadata
                 .get("signals")
-                .is_some_and(|value| value != &json!(signals))
+                .is_some_and(|value| value != &json!(observed.signals))
         {
             return Err(corrupt());
         }
@@ -279,15 +276,6 @@ fn read_bounded(path: &Path) -> io::Result<Vec<u8>> {
         .take(MAX_PAYLOAD as u64 + 1)
         .read_to_end(&mut bytes)?;
     Ok(bytes)
-}
-
-fn signals(capture: &Value) -> Option<(usize, BTreeSet<&str>)> {
-    let samples = capture["samples"].as_array()?;
-    let signals = samples
-        .iter()
-        .map(|sample| sample["signal"].as_str())
-        .collect::<Option<_>>()?;
-    Some((samples.len(), signals))
 }
 
 fn storage_error(_: impl std::fmt::Display) -> ApiError {

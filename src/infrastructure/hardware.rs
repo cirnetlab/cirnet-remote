@@ -437,12 +437,9 @@ fn control_reply(
         match result.get("available").and_then(Value::as_bool) {
             Some(true) => {
                 let decoded =
-                    capture::decode_digital(&reply.capture_payload).map_err(|_| invalid())?;
-                if result["duration_ns"].as_u64() != decoded["duration_ns"].as_u64()
-                    || result["sample_count"].as_u64()
-                        != decoded["samples"]
-                            .as_array()
-                            .map(|samples| samples.len() as u64)
+                    capture::inspect_digital(&reply.capture_payload).map_err(|_| invalid())?;
+                if result["duration_ns"].as_u64() != Some(decoded.duration_ns)
+                    || result["sample_count"].as_u64() != Some(decoded.sample_count as u64)
                 {
                     return Err(invalid());
                 }
